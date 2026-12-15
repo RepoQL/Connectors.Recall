@@ -37,7 +37,7 @@ Use synthetic transcripts only. Never attach your session folder, a real lookup,
 
 ## Test what ships
 
-Commit your changes first so the package can name its source. Use Python 3, `shasum` and a compatible `rql` on PATH, or set `RQL` to its absolute path.
+Commit your changes first so the package can name its source. The package uses the GitHub origin of your clone. If you use a different remote, set `GITHUB_REPOSITORY=owner/repository`. Use Python 3, `shasum` and a compatible `rql` on PATH, or set `RQL` to its absolute path.
 
 ```sh
 bash scripts/package.sh

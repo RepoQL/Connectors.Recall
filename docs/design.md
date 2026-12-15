@@ -16,7 +16,7 @@ The [example transcript](../example/sessions/2026/11/05/rollout-2026-11-05T12-00
 | `readInto` and `expire` | The turn keeps a bounded list of file hints. Old raw items can be skipped on first import or retired later in sealed parts. | A query that joins through the raw call table works on a demo from yesterday and fails on the day someone needs it. |
 | `writeSession` and [experience.sql](../sql/experience.sql) | The result points at the question and its neighbours. The path is a lead. The objection is evidence. | Returning just the matching turn leaves the reader with the same question they started with. |
 
-Try a small change. In a disposable copy, change only the tool argument from `src/Order.cs` to `src/Invoice.cs`. The file assertion should fail while the conversation stays intact. Now change the lookup as well. If both searches work, the connector is inventing a relationship. [Run the example](../CONTRIBUTING.md#start-with-one-exchange).
+Try a small change. In a disposable copy, change only the tool argument from `src/Order.cs` to `src/Invoice.cs`. The file assertion should fail while the conversation stays intact. Replace the old path in the query and its `shared_paths` expectation. The new path should now find the original question. If both paths work, the connector is inventing a relationship. [Run the example](../CONTRIBUTING.md#start-with-one-exchange).
 
 ## Choose what deserves a permanent address
 

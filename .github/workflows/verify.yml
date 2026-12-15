@@ -113,6 +113,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         working-directory: dist
         run: |
+          # A tag must still point to the tested commit and belong to main's history.
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .merge_base_commit.sha)
+          [[ "$tag_sha" == "$GITHUB_SHA" && "$base" == "$GITHUB_SHA" ]] ||
+            { echo '::error::Release tags must name a tested commit on main'; exit 1; }
           shasum -a 256 -c SHA256SUMS
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
