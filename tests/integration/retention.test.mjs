@@ -1,4 +1,4 @@
-// Run with RQL=/path/to/rql node --test retention.test.mjs.
+// Run with RQL=/path/to/rql node --test tests/integration/retention.test.mjs.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 test('first import past 90 days keeps the exchange and project files, without the tool log', t => {
-  const here = fileURLToPath(new URL('.', import.meta.url));
+  const here = fileURLToPath(new URL('../../', import.meta.url));
   const suite = JSON.parse(readFileSync(join(here, 'suite.codex.json')));
   const [plain, aged] = suite.generations;
   const id = '019a5f2e-7c1d-7000-8000-00000000000a';

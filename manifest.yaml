@@ -1,13 +1,13 @@
 package:
   id: RepoQL.Connectors.Recall
-  version: 1.0.0-preview.1
+  version: 1.0.0-preview.2
   authors: RepoQL
 scheme: recall
 title: Coding agent session history
 summary: Keeps both sides of one project's Claude Code, Codex or pi conversations, with bounded unredacted turns, reply passages and file mentions retained long term. Raw tool detail expires after 90 days. Import each harness separately.
 calls: [parse, fetch, analyze, render]
 recordsVersion: 1
-# Full content is kept as rows, each at most this size, and a first pass commits about 1 GB of them.
+# Rows are bounded independently of transcript size. See VALUE_BYTES in connector.ts.
 maxValueBytes: 131072
 uri:
   example: recall://claude/Users/alex/src/acme-api

@@ -1,26 +1,18 @@
-// Run with node --test summary.test.mjs. Exercise the selector without storing 24,000-character prompts in the suite.
+// Run with node --test tests/summary.test.mjs. Exercise the selector without storing 24,000-character prompts in the suite.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { loadConnector } from './load.mjs';
 
-const source = readFileSync(new URL('connector.ts', import.meta.url), 'utf8');
-const helpers = source.slice(source.indexOf('const TURN_TEXT ='), source.indexOf('const ms ='));
-const shellHelpers = source.slice(source.indexOf('function withoutHeredocs('), source.indexOf('interface GitStep {'));
-const pullHelpers = source.slice(source.indexOf('const GH_VALUES ='), source.indexOf('// gh pr view and list options'));
-const errorSection = source.slice(source.indexOf('const SHELL_EXIT_LINE ='), source.indexOf('/** What a tool call was asked'));
-const passageSection = source.slice(source.indexOf('function reportDigest('), source.indexOf('interface Read {'));
-const joinHelpers = [
-  source.slice(source.indexOf('const ms ='), source.indexOf('function standing(')),
-  source.slice(source.indexOf('const sameRepo ='), source.indexOf('function withoutHeredocs(')),
-  source.slice(source.indexOf('function joinSessions('), source.indexOf('// ---- The connector')),
-].join('\n');
-const code = stripTypeScriptTypes(
-  helpers + '\n' + shellHelpers + '\n' + pullHelpers + '\n' + errorSection + '\n' + passageSection + '\n' + joinHelpers +
-  '\nexport { selectEvidence, evidenceLine, exchangePairs, situationsOf, SUMMARY_CHARS, createdPullUrl, pullStep, pullVerb, pullConfirmedInOutput, pullActionOf, observed, stepsOf, failureLine, errorExcerpt, signatureOf, reportDigest, renderPassageMarkdown, joinSessions, BRIEF_FAN_OUT };'
-);
-const { selectEvidence, evidenceLine, exchangePairs, situationsOf, SUMMARY_CHARS, createdPullUrl, pullStep, pullVerb, pullConfirmedInOutput, pullActionOf, observed, stepsOf, failureLine, errorExcerpt, signatureOf, reportDigest, renderPassageMarkdown, joinSessions, BRIEF_FAN_OUT } =
-  await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const {
+  selectEvidence, evidenceLine, exchangePairs, situationsOf, SUMMARY_CHARS,
+  createdPullUrl, pullStep, pullVerb, pullConfirmedInOutput, pullActionOf, observed,
+  stepsOf, failureLine, errorExcerpt, signatureOf, reportDigest, renderPassageMarkdown, joinSessions, BRIEF_FAN_OUT,
+} = await loadConnector(fileURLToPath(new URL('../connector.ts', import.meta.url)), [
+  'selectEvidence', 'evidenceLine', 'exchangePairs', 'situationsOf', 'SUMMARY_CHARS',
+  'createdPullUrl', 'pullStep', 'pullVerb', 'pullConfirmedInOutput', 'pullActionOf', 'observed',
+  'stepsOf', 'failureLine', 'errorExcerpt', 'signatureOf', 'reportDigest', 'renderPassageMarkdown', 'joinSessions', 'BRIEF_FAN_OUT',
+]);
 
 const turn = (n, role, text) => {
   const at = String(n).padStart(4, '0');

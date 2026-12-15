@@ -1,5 +1,5 @@
 // Compares the connector's shell scan with real shells: which `gh` commands does each say a command line runs?
-// Usage: node shell-oracle.mjs [<connector.ts> ...]. With no argument it reads the connector beside it. Run it after any
+// Usage: node tests/shell-oracle.mjs [<connector.ts> ...]. With no argument it reads the repository's connector. Run it after any
 // change to `withoutHeredocs`, `commandsOf` or `shellKind`: the suite states what recall expects, and this states what a shell does.
 // A line where bash and zsh disagree is marked, and the first connector should then agree with one of them.
 // Each case runs in /bin/bash and zsh with `gh` replaced by a stub that records its arguments. No case writes a file
@@ -7,8 +7,9 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, chmodSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadConnector } from './load.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'oracle-'));
 const bin = join(work, 'bin');
@@ -16,18 +17,6 @@ execFileSync('mkdir', ['-p', bin]);
 const log = join(work, 'gh.log');
 writeFileSync(join(bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\n`);
 chmodSync(join(bin, 'gh'), 0o755);
-
-async function scanOf(connector, name) {
-  const text = readFileSync(connector, 'utf8').replace(/\r\n/g, '\n');
-  const from = text.indexOf('/**\n * A shell command with each here-document');
-  const start = from >= 0 ? from : text.indexOf('/** A shell command\'s simple commands');
-  const stop = text.indexOf('/** A path made absolute from a folder');
-  if (start < 0 || stop < 0) throw new Error(`${connector}: the scan was not found`);
-  const kinds = text.slice(text.indexOf('const SEARCH = new Set'), text.indexOf('/** Whether every absolute path a command names'));
-  const file = join(work, `${name}.ts`);
-  writeFileSync(file, `${kinds}\n${text.slice(start, stop)}\nexport { commandsOf, shellKind };\n`);
-  return import(pathToFileURL(file).href);
-}
 
 function shellSays(shell, command) {
   if (existsSync(log)) rmSync(log);
@@ -119,9 +108,9 @@ const cases = [
 ];
 
 const connectors = process.argv.slice(2);
-if (!connectors.length) connectors.push(join(dirname(fileURLToPath(import.meta.url)), 'connector.ts'));
+if (!connectors.length) connectors.push(fileURLToPath(new URL('../connector.ts', import.meta.url)));
 const scans = [];
-for (const [index, path] of connectors.entries()) scans.push({ path, ...(await scanOf(path, `scan${index}`)) });
+for (const path of connectors) scans.push(await loadConnector(path, ['commandsOf', 'shellKind']));
 let wrong = 0;
 for (const [name, command] of cases) {
   const bash = shellSays('/bin/bash', command), zsh = shellSays('/bin/zsh', command);
@@ -131,12 +120,14 @@ for (const [name, command] of cases) {
     try { said = scan.commandsOf(command).filter(words => words[0] === 'gh').map(words => words.slice(1).join(' ')); }
     catch (error) { said = [`threw ${error.message}`]; }
     const same = said.join(' | ') === bash.join(' | ');
-    if (!same && index === 0) wrong++;
+    const matchesZsh = said.join(' | ') === zsh.join(' | ');
+    if (index === 0 && !same && !matchesZsh) wrong++;
     line.push(`scan${index}=${same ? 'same' : `[${said.join(' | ')}] DIFFERS`}`);
   }
   console.log(`${name}: ${line.join(' ')}`);
 }
-console.log(`${cases.length} cases, ${wrong} where the first connector differs from bash`);
+console.log(`${cases.length} cases, ${wrong} where the first connector differs from both shells`);
+process.exitCode = wrong ? 1 : 0;
 if (scans[0]?.shellKind) {
   for (const command of ["rg -F 'use << here' README.md", "cat README.md\ncat <<EOF\nx\nEOF", "cat > notes.md <<'EOF'\nSee.\nEOF", "wc -c <<< \"x\"", "cd /x && cat f", "cd /x; git log -1", "(cat f)", "cat <<EOF\nx\nEOF", "cat f # <<EOF", "grep -F -f - README.md <<'P'\nneedle\nP", "cat README.md <<EOF\nx\nEOF", "head -n 5 <<EOF\nx\nEOF", "grep needle <<EOF\nx\nEOF", "grep -e needle README.md <<< x", "cat 2>&1 <<EOF\nx\nEOF", "grep --file=- README.md <<'P'\nneedle\nP", "grep -Ff- README.md <<'P'\nneedle\nP", "sed 's/notes/doc/' <<'EOF'\nSee the notes.\nEOF", "git log -1 --stdin <<'R'\nHEAD\nR", "grep -F -- '--file=-' <<'EOF'\nx\nEOF", "grep -F -f - -- README.md <<'P'\nx\nP", "grep -F -- ${pattern:-<<MARK} README.md", "cat $((1<<2)).txt"])
     console.log(`shellKind ${JSON.stringify(command)} -> ${scans.map(scan => JSON.stringify(scan.shellKind(command))).join(' / ')}`);

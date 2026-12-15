@@ -1,15 +1,29 @@
-# Reading a new harness
+# Add a session reader
 
-Start with a synthetic session. Have a person ask a question, let an agent propose a change, then have the person correct one detail. Reopen the session and change the answer. Can a reader tell who changed their mind, which proposal they were answering and where the work resumed?
+Begin with a person correcting one detail of a proposal. Give the proposal a tool call and the correction a reply. Save a synthetic example in the harness's own format. The [Codex example](../example/suite.json) shows what a reader should be able to recover months later.
 
-In [connector.ts](../connector.ts), each reader translates its format into `SessionEvent` values for the shared `Recorder`. Keep format-specific facts in the reader. The recorder can then apply the same rules for authorship, file mentions, evidence and retention across harnesses.
+## Find the boundary in the data
 
-- **Claude Code** stores worktrees and subagents separately. Distinguish a brief written by another agent from a request typed by the person.
-- **Codex** can repeat a response in a UI event. Read the response item once, match results by call ID and check the opening working directory. Test compressed rollouts as well as plain ones.
-- **pi** can keep several branches in one file. Follow parent links to pair a reply with the prompt on its branch. A fork can carry entries its parent already recorded.
+A folder full of JSON lines tells you little about who actually said something. Before writing a parser, compare a new session with a reopened one and a fork of the same conversation.
 
-## Verify the boundary
+| Question | A trap from an existing reader | Where to look in [connector.ts](../connector.ts) |
+| --- | --- | --- |
+| Which project owns this conversation? | A Codex sessions folder spans many projects. A later command can change directories. | `Recall.parse`, `codexHeader`, `readCodexFile` |
+| Which record is the message? | Codex can emit the same message as a response item and a UI event. | `readCodex` |
+| Who asked for the work? | A Claude Code subagent can begin with a brief composed by another agent. | `readClaudeCode`, `briefsOf` |
+| Which reply did the person answer? | A pi file can contain several branches. The preceding line may be on a sibling branch. | `readPi`, `Recorder.finish` |
+| Has this exchange been seen before? | A compressed rollout can reopen in plain text. A different file can carry the same ID. | `readCodexFile`, `fileKey`, `readInto` |
 
-Declare the optional read-only root in [manifest.yaml](../manifest.yaml). Include a sibling project with a similar name and assert it contributes nothing. Add cases for a replayed message, a partial last line and a session older than the raw retention period. Check both the published files and the SQL a caller will use.
+## Make one small change at a time
 
-[The Codex suite](../suite.codex.json) shows a first import followed by expiry. The [reopening test](../codex.test.mjs) also changes the on-disk encoding. Use `node fixtures.gen.mjs` to regenerate the generated Claude Code and pi cases. The Codex, report and ruling fixtures are maintained by hand.
+1. Add the optional read-only root to [the manifest](../manifest.yaml). Extend `Harness`, URI validation and source discovery. Test a sibling with a similar name, a file outside scope and a missing grant before accepting a message.
+2. Translate source records into `SessionEvent` values. Follow the reader closest to your format. Preserve source order, timestamps, call IDs, branch links and the source line used to detect rewrites. Let `Recorder` decide what belongs to a turn.
+3. Exercise the restart path. Import a partial file, append the rest and repeat unchanged. Verify that the same turn still has the same address. If a rewritten line can change authorship, decide how the reader will detect that before appending.
+4. Query the result. Check the published files and SQL together. If a field needs a new meaning for one harness, give it an explicit representation and test the older rows that lack it.
+5. Update [the reference](../help/reference.md), grant descriptions and examples. Change `READ_FORM` only if existing imports must reread unchanged transcripts.
+
+## Prove it to a reader
+
+Run the [checks](../CONTRIBUTING.md). Add a `suite.<harness>.json` at the root. Package verification discovers those suites automatically. Keep inputs small enough to review by eye and use synthetic names, identifiers, credentials and paths throughout.
+
+Can someone following the returned link distinguish the agent's suggestion, the person's correction and the eventual action? If the answer depends on reading the parser, the public record still needs work.

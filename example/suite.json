@@ -1,0 +1,110 @@
+{
+  "import": "recall://codex/work/shop",
+  "generations": [
+    {
+      "name": "A file leads back to the objection even on the first import after 90 days",
+      "clock": "2027-03-01T12:00:00Z",
+      "source": {
+        "codex": "sessions"
+      },
+      "pass": "full",
+      "expect": {
+        "views": {
+          "recall_calls": {
+            "rows": 0
+          },
+          "recall_experience('', '[src/Order.cs]')": {
+            "rows": 1,
+            "contains": [
+              {
+                "turn": "t0001",
+                "shared_paths": [
+                  "src/Order.cs"
+                ],
+                "context_uris": [
+                  "recall://codex/work/shop/sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-000000000001.rqlobject#symbol=t0001",
+                  "recall://codex/work/shop/sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-000000000001.rqlobject#symbol=t0002",
+                  "recall://codex/work/shop/sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-000000000001.rqlobject#symbol=t0003"
+                ]
+              }
+            ]
+          },
+          "recall_turns": {
+            "rows": 4,
+            "contains": [
+              {
+                "turn": "t0001",
+                "speaker": "person",
+                "text": "Can we drop the original order number? We already store it as an integer."
+              },
+              {
+                "turn": "t0002",
+                "speaker": "agent",
+                "text": "Yes. We can format the integer when we print the invoice."
+              },
+              {
+                "turn": "t0003",
+                "speaker": "person",
+                "text": "The warehouse sent both 0017 and 17 yesterday. They are different orders.",
+                "content": "gone"
+              },
+              {
+                "turn": "t0004",
+                "speaker": "agent",
+                "text": "Keep the original as the warehouse key. I will add a test that imports both orders."
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "answers": [
+    {
+      "decide": {
+        "state": {
+          "message": "Can we drop the original order number? We already store it as an integer."
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    },
+    {
+      "decide": {
+        "state": {
+          "message": "The warehouse sent both 0017 and 17 yesterday. They are different orders."
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    }
+  ]
+}

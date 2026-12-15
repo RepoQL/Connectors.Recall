@@ -1,4 +1,4 @@
-// Writes fixtures/rules, the projects folder the suite's rule generation reads: one transcript per rule of docs/design.md, Contracts.
+// Writes fixtures/rules, the projects folder the suite's rule generation reads: one transcript per rule exercised in suite.json.
 // Each holds tool calls and no typed message, so the suite records no model answer for it.
 // Then writes fixtures/content-*, one projects folder for each moment of the full-content generations.
 //

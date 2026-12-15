@@ -1,5 +1,5 @@
 // Checks the connector's reading of the files a shell command names against the real commands: grep, rg, sed, awk and jq.
-// Usage: node paths-oracle.mjs [<connector.ts>]
+// Usage: node tests/paths-oracle.mjs [<connector.ts>]
 // Each case runs in /bin/sh, in a scratch folder that holds exactly the files the reading should name. The reading is right
 // when it names those files, the command reports no missing file with all of them there, and it reports one each time a
 // named file is taken away. One case is made for every option listed below, in each form the option can be written, beside
@@ -8,21 +8,15 @@
 // reads so where it is BSD's; on the other kind of machine its reading alone is checked, and it is counted apart. `git grep` is not run: it reports no missing path.
 // jq takes an option's word only as the next word, so its options are run in that form alone.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { loadConnector } from './load.mjs';
 
-const connector = process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), 'connector.ts');
-const text = readFileSync(connector, 'utf8').replace(/\r\n/g, '\n');
-const cut = (from, to) => { const a = text.indexOf(from), b = text.indexOf(to, a); if (a < 0 || b < 0) throw new Error(`not found: ${from}`); return text.slice(a, b); };
+const connector = process.argv[2] ?? fileURLToPath(new URL('../connector.ts', import.meta.url));
 const work = mkdtempSync(join(tmpdir(), 'paths-oracle-'));
-writeFileSync(join(work, 'scan.ts'), [
-  cut('const SEARCH = new Set', '/** Whether every absolute path a command names'), cut('// The most paths a call keeps', 'const sameRepo'),
-  cut('/**\n * A shell command with each here-document', '/** A path made absolute from a folder'), cut('/** A path made absolute from a folder', 'class BranchMap'),
-  cut("/** A command's steps after each `cd`", 'const slugOf'),
-].join('\n') + '\nexport { shellPaths };\n');
-const { shellPaths } = await import(pathToFileURL(join(work, 'scan.ts')).href);
+const { shellPaths } = await loadConnector(connector, ['shellPaths']);
 
 // Every option that takes a word of its own, by what the word is. `gnu` holds the options only GNU's command has or takes a
 // separate word for; BSD's grep reads `--context 2` as the option and then a pattern, and BSD's sed has no long option.

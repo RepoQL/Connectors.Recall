@@ -36,33 +36,31 @@ Check the row's `content` column before `recall_content`. It fails when no looku
 | `published` | In a lookup. `recall_content` reads it |
 | `pending` | The session is running or was quiet for less than an hour, so its newest rows have no file yet |
 | `expired` | Raw detail has aged out. Both speakers' turns and authored reply passages stay |
-| `gone` | None was ever kept, because the harness deleted the transcript first |
+| `gone` | No raw lookup was kept for this item. This happens on a first import of an old conversation, even with its transcript still on disk |
 
 ## Learning from an earlier decision
 
-Every review finds a real bug. Five rounds in, should you keep fixing them?
+You have been asked to remove a string field because the same order number already lives in an integer. Searching for “leading zeroes” requires knowing the answer. What would someone in your position have asked **before** they knew what was wrong?
 
-What would someone in your position have said **before** they knew what was wrong? Try those words with `explore` over `situations/**` for a model's reconstruction of the question, or `passages/**` for the agent's words. A reply that sounds familiar might be the idea the person challenged next.
-
-If you know where you are working, use the files as a second clue. Two investigations might both visit a document parser and the type it returns. One could be about missing text and the other about where a search hit should point.
+Start with the file if you have it. Replace the path with one relative to your project root.
 
 ```sql
-SELECT shared_paths, matched_terms, text, situation, uri, context_uris
-FROM recall_experience('Where should a search hit point?',
-  ['src/L1/formats/RepoQL.Formats.Docx/DocxParser.cs',
-   'src/L1/engine/RepoQL.Engine.Contracts/Parsing/ParseResult.cs'])
+SELECT root, shared_paths, matched_terms, text, situation, uri, context_uris
+FROM recall_experience('Can we drop the original order number?', ['src/Order.cs'])
 LIMIT 5
 ```
 
-Use `''` for files alone or `[]` for a question alone. The query matches project-relative paths exactly and looks for shared words in the first 300 characters of typed messages and in optional generated questions. A file mention can be an argument to a command that failed. Look at `shared_paths` and `matched_terms` to see why a turn came up. Open `uri` and the neighbouring turns in `context_uris`. They are in time order and can cross branches.
+Use `''` for files alone or `[]` for words alone. Paths match exactly. The words come from the first 300 characters of a typed turn and an optional generated question. Check `root` when you have several imports. The same path can appear in unrelated projects. A command can mention a file even when it failed.
 
-Read the exchange around it. What made the first attempt reasonable? Where would you have changed your mind? If another session began the same way and ended differently, what mattered in one that was absent in the other?
+Open the turn at `uri`. Then read `context_uris` in order. In the sample conversation the first reply says to format the number when printing. The next message says the warehouse sent both `0017` and `17`. You could preserve the appearance of either number by padding an integer. You could never recover which one you received.
 
-For a long exchange, start `explain` at the passage files and session parts you found. Join their URIs with `;` in `uriGlob` and use the names or error messages you found as `keywords`. Here is a question for the review example.
+The last reply promises a regression test. Look for it in the current code before you say it exists. A proposal, an observed run and a change that landed are three different claims.
 
-> What did each review turn up? Tell the story in order. Keep the person's question that changed the direction, the evidence they had then and what they actually did next. Cite the turns and flag any gaps.
+For unfamiliar vocabulary, use `explore` over `situations/**` for model-generated questions and `passages/**` for the agent's words. For a longer exchange, give `explain` the session parts and passages joined with `;` in `uriGlob`, with the relevant names in `keywords`. Try this request.
 
-If the story jumps from `t0038` to `t0041` at the turning point, read `t0039` and `t0040` too. One reply can remove the constraint that made the first idea reasonable. Read on until you see what happened to the proposal. If the detail has expired, say what the surviving record leaves open.
+> Reconstruct why we kept the original field. What made the first proposal reasonable? What evidence changed it? What did anyone actually do afterwards? Cite the turns and flag gaps.
+
+If the story jumps from `t0038` to `t0041` at the turning point, read `t0039` and `t0040` too. On a branching transcript, check which proposal the person was answering. If the evidence has expired, say what the surviving record leaves open.
 
 **If the earlier solution disappeared, what would you arrive at again from the needs in front of you?**
 
