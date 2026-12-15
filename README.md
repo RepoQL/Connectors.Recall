@@ -47,12 +47,13 @@ The test starts months after the exchange. It checks that the tool log is empty 
 
 ## Install and import
 
-Download the `.nupkg` and `SHA256SUMS` from the [same release](https://github.com/RepoQL/Connectors.Recall/releases). In a directory containing just that package, verify it and review the grants during installation.
+With RepoQL 2.0 or later, install from the [public NuGet feed](https://repoql.github.io/Connectors.Recall/index.json). No GitHub account or token is needed. Name the preview explicitly so a stable install never opts you into a prerelease.
 
 ```sh
-shasum -a 256 -c SHA256SUMS
-rql connector install ./RepoQL.Connectors.Recall.*.nupkg
+rql connector install RepoQL.Connectors.Recall --source https://repoql.github.io/Connectors.Recall/index.json --version 1.0.0-preview.1
 ```
+
+Review the permissions when prompted. Prefer to inspect the files first? The [original release](https://github.com/RepoQL/Connectors.Recall/releases/tag/v1.0.0-preview.1) contains the same `.nupkg` and its `SHA256SUMS`. [See how the feed is verified](CONTRIBUTING.md#how-the-feed-works).
 
 In a macOS or Linux shell at the project root, run the line for the harness you use. Repeat for another harness if you want both histories.
 

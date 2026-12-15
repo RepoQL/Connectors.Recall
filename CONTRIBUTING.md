@@ -2,7 +2,7 @@
 
 ## Start with one exchange
 
-Clone the repository and use Node.js 24 or newer. There are no npm dependencies. This command runs the reader on the [same conversation as the README](example/suite.json) and checks who said what. It also tries a sibling directory and an automatic review replay.
+Clone the repository and use the [Node.js version CI runs](.node-version) or a newer 24.x build. There are no npm dependencies. This command runs the reader on the [same conversation as the README](example/suite.json) and checks who said what. It also tries a sibling directory and an automatic review replay.
 
 ```sh
 node --test tests/example.test.mjs
@@ -21,7 +21,7 @@ If someone has to read private database rows to answer your example, improve the
 Run these commands from the repository root. The scripts support macOS and Linux. Use Bash, Zsh, ripgrep, jq, grep, sed and awk for the command comparisons. On Ubuntu install missing tools with `sudo apt-get install zsh ripgrep jq`.
 
 ```sh
-bash scripts/check.sh
+node scripts/check.ts
 ```
 
 The fast checks run Node tests, check links, regenerate fixtures in a temporary directory and compare command parsing with real programs. The shell tests replace `gh` with a local recorder. Differences between Bash and Zsh are reported. A scan that agrees with neither fails the check.
@@ -37,20 +37,31 @@ Use synthetic transcripts only. Never attach your session folder, a real lookup,
 
 ## Test what ships
 
-Commit your changes first so the package can name its source. The package uses the GitHub origin of your clone. If you use a different remote, set `GITHUB_REPOSITORY=owner/repository`. Use Python 3, `shasum` and a compatible `rql` on PATH, or set `RQL` to its absolute path.
+Commit your changes first. The package names the source commit and the GitHub origin of your clone. For a different remote, set `GITHUB_REPOSITORY=owner/repository`. Put `unzip` and a compatible `rql` on PATH, or set `RQL` to its absolute path.
 
 ```sh
-bash scripts/package.sh
+node scripts/package.ts
 ```
 
-The script packs once, checks the metadata, every bundled page and SQL file, then tests the actual `.nupkg`. It runs the example, every root `suite*.json` and the synthetic compression, expiry and multipart cases. Find the verified package and checksum in `dist/`. To replay someone else's build, run `bash scripts/test-package.sh /path/to/package.nupkg`.
+[The package step](scripts/package.ts) checks metadata and compares the contents of every bundled page and SQL file with the checkout. The example, each root `suite*.json` and the compression, expiry and multipart cases all exercise the same package. Look in `dist/` for the verified package and checksum. To replay an existing build, run `node scripts/package.ts /path/to/package.nupkg`.
 
-The [workflow](.github/workflows/verify.yml) runs on pull requests and main. It resolves the public CLI version once per run. While the public release is 1.x the package job is explicitly skipped and tags fail. The first public 2.x release enables package verification on the next run. Maintainers can pin a public version with the `RQL_VERSION` repository variable and start a manual run. A manual run never publishes.
+## How the feed works
+
+[GitHub Releases](https://github.com/RepoQL/Connectors.Recall/releases) holds the packages. GitHub Pages serves a NuGet v3 index and flat container. Every pull request rebuilds that feed in a disposable directory. A merge to main, a successful release or a manual workflow run on main also deploys it. The final check downloads the index, version list and each package without credentials and checks the bytes against the releases.
+
+The first preview predates release attestations. Its SHA-256 is pinned in [feed.ts](scripts/feed.ts). Later releases must be immutable and have a GitHub attestation from this repository's tag workflow. A deleted or modified original preview stops publication. To check a later download locally, run `gh attestation verify <package.nupkg> --repo RepoQL/Connectors.Recall`.
+
+An install without `--version` picks the highest stable version. If every version is a preview, specify one explicitly. Feed checks do not replace the permission review at install time.
+
+## Update CI dependencies
+
+- [Actions lockfile](.github/workflows/actions.lock) holds the verified commits for direct and nested actions. After an action change, regenerate it with `gh actions-lock` and check it with `gh actions-lock --no-fix`. Review both files together. Dependabot groups routine updates.
+- [Node](.node-version) and [RepoQL](scripts/repoql.lock.json) are pinned in the checkout. Review the Linux x64 digest against the release before changing the CLI pin. The runner verifies the binary before executing it.
+- The 1.7.27 CLI can **publish** the existing package but cannot run its Parquet queries. The package job is skipped until the pin moves to a compatible 2.x build. Release tags fail closed in the meantime. The [pipeline tests](tests/pipeline.test.ts) cover both cases.
 
 ## Release a version
 
-1. Change the package version in [manifest.yaml](manifest.yaml). A fork should use its own package ID. Keep permissions, retention and [startup guidance](help/recall.concept.md) in sync with what people approve at installation.
-2. Wait for both the source and package jobs to pass on main. Check the commit and download the artifact if you want to inspect it.
-3. Push an annotated `v<version>` tag on that commit. The tag pipeline rebuilds from that commit and checks the tag against the package. Only the tested bytes from that run go to GitHub Releases. A version containing a hyphen becomes a prerelease. Use a new version for corrections.
-
-Installation and import always remain separate user decisions.
+1. Change the package version in [manifest.yaml](manifest.yaml). Keep the grants, retention policy and [startup guidance](help/recall.concept.md) in sync. Forks need their own package ID, immutable releases and GitHub Pages configured for Actions.
+2. Wait for the source, package and feed checks to pass on main. A skipped package job means that the release is blocked.
+3. Push an annotated `v<version>` tag on that commit. The [workflow](.github/workflows/verify.yml) checks that the tag and package agree, verifies main ancestry, attests the tested package and publishes those bytes. A hyphenated version becomes a prerelease.
+4. Wait for **Verify anonymous download**. If deployment failed after publication, run the workflow manually on main to rebuild the feed from the existing releases. Never replace a published version.
