@@ -1,0 +1,1 @@
+{"uuid":"b1ef0007-0000-4000-8000-000000000001","sessionId":"b1ef0007-1111-4222-8333-944455556666","timestamp":"2026-10-24T15:02:00.000Z","cwd":"/Users/alex/src/acme-api","gitBranch":"main","type":"user","message":{"role":"user","content":"Retries must back off exponentially, never at a fixed interval."}}

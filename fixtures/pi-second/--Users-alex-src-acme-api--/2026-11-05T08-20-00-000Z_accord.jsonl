@@ -1,0 +1,3 @@
+{"type":"session","version":3,"id":"accord","timestamp":"2026-11-05T08:20:00.000Z","cwd":"/Users/alex/src/acme-api"}
+{"type":"message","id":"acco0001","parentId":null,"timestamp":"2026-11-05T08:20:01.000Z","message":{"role":"user","content":"Never cache Foo.","timestamp":1793866800000}}
+{"type":"message","id":"acco0002","parentId":"acco0001","timestamp":"2026-11-05T08:20:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Understood.","textSignature":"a text signature is dropped"}],"api":"anthropic-messages","provider":"anthropic","model":"claude-sonnet-4-5","usage":{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1793866801000}}

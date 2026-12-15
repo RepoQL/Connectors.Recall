@@ -1,0 +1,3 @@
+{"type":"session","version":3,"id":"win-own","timestamp":"2026-11-05T08:00:00.000Z","cwd":"c:\\src\\acme"}
+{"type":"message","id":"wino0001","parentId":null,"timestamp":"2026-11-05T08:00:01.000Z","message":{"role":"user","content":"Port the build.","timestamp":1793865600000}}
+{"type":"message","id":"wino0002","parentId":"wino0001","timestamp":"2026-11-05T08:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Ported.","textSignature":"a text signature is dropped"}],"api":"anthropic-messages","provider":"anthropic","model":"claude-sonnet-4-5","usage":{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1793865601000}}

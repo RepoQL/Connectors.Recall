@@ -1,0 +1,410 @@
+{
+  "generations": [
+    {
+      "name": "Codex reads one project, one exchange per response, thread IDs and compactions",
+      "clock": "2026-11-05T14:00:00Z",
+      "source": {
+        "codex": "fixtures/codex"
+      },
+      "pass": "full",
+      "expect": {
+        "paths": {
+          "sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000a.rqlobject": {
+            "contains": [
+              "\"harness\":\"codex\""
+            ]
+          },
+          "sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000b.rqlobject": {
+            "contains": [
+              "\"kind\":\"subagent\""
+            ]
+          },
+          "sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000e.rqlobject": {
+            "contains": [
+              "Separate thread"
+            ]
+          },
+          "sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000c.rqlobject": {
+            "absent": true
+          },
+          "sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000d.rqlobject": {
+            "absent": true
+          },
+          "passages/019a5f2e-7c1d-7000-8000-00000000000a/pt0002.md": {
+            "contains": [
+              "## Result\n\nThe retry test passes now. ✓",
+              "recall://codex/Users/alex/src/acme-api/sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000a.rqlobject#symbol=t0002"
+            ]
+          },
+          "passages/019a5f2e-7c1d-7000-8000-00000000000a/agent-019a5f2e-7c1d-7000-8000-00000000000b/pt0004.md": {
+            "contains": [
+              "No errors.",
+              "recall://codex/Users/alex/src/acme-api/sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000b.rqlobject#symbol=t0004"
+            ]
+          },
+          "passages/019a5f2e-7c1d-7000-8000-00000000000a/pk0001.md": {
+            "contains": [
+              "Continue from the green retry test."
+            ]
+          },
+          "lookups/sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000a.p0001.parquet": { "exists": true },
+          "lookups/sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000b.p0001.parquet": { "exists": true },
+          "sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000e@2.rqlobject": {
+            "contains": [
+              "New rollout for a resumed thread."
+            ]
+          }
+        },
+        "views": {
+          "recall_sessions": {
+            "rows": 3,
+            "contains": [
+              {
+                "session_id": "019a5f2e-7c1d-7000-8000-00000000000a",
+                "harness": "codex",
+                "turns": 10,
+                "calls": 22,
+                "input_tokens": 25,
+                "cache_read_tokens": 80,
+                "output_tokens": 11,
+                "compactions": 1,
+                "interruptions": 1,
+                "models": [
+                  "test-model"
+                ]
+              },
+              {
+                "session_id": "019a5f2e-7c1d-7000-8000-00000000000e",
+                "input_tokens": 25,
+                "output_tokens": 11
+              },
+              {
+                "session_id": "019a5f2e-7c1d-7000-8000-00000000000e",
+                "session_key": "019a5f2e-7c1d-7000-8000-00000000000e@2"
+              }
+            ]
+          },
+          "recall_calls": {
+            "rows": 23,
+            "contains": [
+              {
+                "harness": "codex",
+                "tool": "exec_command",
+                "family": "shell",
+                "input": "dotnet test",
+                "outcome": "error"
+              },
+              {
+                "server": "repoql",
+                "tool": "read",
+                "outcome": "answer"
+              },
+              {
+                "family": "edit",
+                "input": "Retry.cs",
+                "outcome": "answer"
+              },
+              {
+                "input": "gh pr merge 42 --squash",
+                "outcome": "error"
+              },
+              {
+                "input": "gh pr merge 43 --squash",
+                "outcome": "answer"
+              },
+              {
+                "input": "gh pr merge 44 --squash",
+                "outcome": "pending"
+              },
+              {
+                "input": "gh pr merge 45 --squash",
+                "outcome": "answer"
+              },
+              {
+                "input": "cat Notes.md",
+                "paths": [
+                  "/Users/alex/src/unrelated/Notes.md"
+                ]
+              },
+              {
+                "input": "Nested.cs",
+                "paths": [
+                  "Nested.cs",
+                  "Second.cs",
+                  "Old name.cs",
+                  "Renamed.cs",
+                  "Obsolete.cs"
+                ],
+                "session_key": "019a5f2e-7c1d-7000-8000-00000000000a",
+                "transcript": "019a5f2e-7c1d-7000-8000-00000000000a/agent-019a5f2e-7c1d-7000-8000-00000000000f"
+              },
+              {
+                "tool": "shell_command",
+                "input": "gh pr merge 46 --squash",
+                "outcome": "error",
+                "pr_action": "merge_failed",
+                "result_chars": 0
+              },
+              {
+                "tool": "shell_command",
+                "input": "dotnet build",
+                "outcome": "error",
+                "error": "error CS0002: Retry.cs"
+              },
+              {
+                "tool": "shell_command",
+                "input": "cat status.txt",
+                "outcome": "answer",
+                "result_chars": 12
+              },
+              {
+                "tool": "write_stdin",
+                "outcome": "rejected"
+              },
+              {
+                "tool": "write_stdin",
+                "outcome": "error",
+                "error": "write_stdin approval failed: unavailable"
+              },
+              {
+                "tool": "write_stdin",
+                "outcome": "error",
+                "error": "write_stdin failed: Unknown process id 1001"
+              },
+              {
+                "tool": "shell_command",
+                "input": "gh pr merge 47 --squash",
+                "outcome": "pending"
+              },
+              {
+                "tool": "shell",
+                "input": "gh pr merge 48 --squash",
+                "outcome": "pending"
+              },
+              {
+                "tool": "local_shell",
+                "input": "gh pr merge 49 --squash",
+                "outcome": "pending"
+              }
+            ]
+          },
+          "recall_turns": {
+            "rows": 17,
+            "contains": [
+              {
+                "transcript": "019a5f2e-7c1d-7000-8000-00000000000a",
+                "turn": "t0001",
+                "speaker": "person",
+                "kind": "typed",
+                "text": "Which test is failing?"
+              },
+              {
+                "transcript": "019a5f2e-7c1d-7000-8000-00000000000a/agent-019a5f2e-7c1d-7000-8000-00000000000b",
+                "turn": "t0001",
+                "kind": "brief",
+                "text": "Inspect retry."
+              },
+              {
+                "transcript": "019a5f2e-7c1d-7000-8000-00000000000a/agent-019a5f2e-7c1d-7000-8000-00000000000b",
+                "turn": "t0003",
+                "kind": "brief",
+                "session_key": "019a5f2e-7c1d-7000-8000-00000000000a"
+              },
+              {
+                "turn": "t0004",
+                "kind": "command",
+                "text": "echo hi"
+              },
+              {
+                "turn": "t0005",
+                "kind": "command",
+                "text": "echo one echo two"
+              },
+              {
+                "turn": "t0006",
+                "kind": "typed",
+                "text": "What changed?"
+              },
+              {
+                "turn": "t0007",
+                "kind": "command",
+                "text": "pwd"
+              },
+              {
+                "turn": "t0008",
+                "kind": "typed",
+                "text": "<codex_internal_context source=\"user_goal\"> User set the goal: \"Make tests pass\" </codex_internal_context>"
+              },
+              {
+                "turn": "t0009",
+                "kind": "typed",
+                "text": "<goal_context>verbatim example</goal_context>"
+              },
+              {
+                "turn": "t0010",
+                "kind": "typed",
+                "text": "Warning: The maximum number of unified exec processes you can keep open is 60."
+              }
+            ]
+          },
+          "recall_address('019a5f2e-7c1d-7000-8000-00000000000a')": {
+            "rows": 1
+          },
+          "recall_address('recall://codex/Users/alex/src/acme-api/sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000a.rqlobject#symbol=t0002')": {
+            "rows": 1,
+            "contains": [
+              {
+                "file": "recall://codex/Users/alex/src/acme-api/lookups/sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000a.p0001.parquet",
+                "key": "t0002"
+              }
+            ]
+          },
+          "recall_address('recall://codex/Users/alex/src/acme-api/sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000a.part2.rqlobject#symbol=t0002')": {
+            "rows": 1
+          },
+          "recall_address('recall://codex/Users/alex/src/acme-api/decisions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000a-t0001.rqlobject')": {
+            "rows": 1
+          },
+          "recall_address('019a5f2e-7c1d-7000-8000-00000000000a/agent-019a5f2e-7c1d-7000-8000-00000000000b')": {
+            "rows": 1
+          },
+          "recall_address('recall://codex/Users/alex/src/acme-api/sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000b.rqlobject#symbol=t0002')": {
+            "rows": 1,
+            "contains": [
+              {
+                "file": "recall://codex/Users/alex/src/acme-api/lookups/sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000b.p0001.parquet",
+                "key": "t0002"
+              }
+            ]
+          },
+          "recall_address('019a5f2e')": {
+            "rows": 5
+          },
+          "recall_address('019a5f2e-7c1d-7000-8000-00000000000e')": {
+            "rows": 2
+          },
+          "recall_address('019a5f2e-7c1d-7000-8000-00000000000e@2')": {
+            "rows": 1
+          },
+          "recall_landed": {
+            "rows": 1,
+            "contains": [
+              {
+                "pull": 45,
+                "state": "merged",
+                "repo": "acme/api"
+              }
+            ]
+          },
+          "recall_work('Nested.cs')": {
+            "contains": [
+              {
+                "session_id": "019a5f2e-7c1d-7000-8000-00000000000a"
+              }
+            ]
+          },
+          "recall_work('Second.cs')": {
+            "contains": [
+              {
+                "session_id": "019a5f2e-7c1d-7000-8000-00000000000a"
+              }
+            ]
+          },
+          "recall_touching('Renamed.cs')": {
+            "rows": 1,
+            "contains": [
+              {
+                "tool": "apply_patch",
+                "path": "Renamed.cs"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "Codex retains both sides of the exchange and their project file hints after call and lookup expiry",
+      "clock": "2027-02-10T14:00:00Z",
+      "source": {
+        "codex": "fixtures/codex"
+      },
+      "pass": "full",
+      "expect": {
+        "views": {
+          "recall_calls": {
+            "rows": 0
+          },
+          "recall_landed": {
+            "rows": 1,
+            "contains": [
+              {
+                "pull": 45,
+                "state": "merged",
+                "repo": "acme/api"
+              }
+            ]
+          },
+          "recall_turns": {
+            "rows": 17,
+            "contains": [
+              {
+                "turn": "t0004",
+                "kind": "command",
+                "text": "echo hi",
+                "transcript": "019a5f2e-7c1d-7000-8000-00000000000a",
+                "content": "expired"
+              },
+              {
+                "turn": "t0006",
+                "kind": "typed",
+                "text": "What changed?",
+                "transcript": "019a5f2e-7c1d-7000-8000-00000000000a",
+                "content": "expired"
+              }
+            ]
+          }
+        },
+        "paths": {
+          "passages/019a5f2e-7c1d-7000-8000-00000000000a/pt0002.md": {
+            "contains": ["The retry test passes now.", "#symbol=t0002"]
+          },
+          "passages/019a5f2e-7c1d-7000-8000-00000000000a/pk0001.md": {
+            "absent": true
+          },
+          "sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000a.rqlobject": {
+            "contains": ["\"paths\":[\"Retry.cs\"]", "\"key\":\"t0002\""]
+          },
+          "lookups/sessions/2026-11/2026-11-05-019a5f2e-7c1d-7000-8000-00000000000a.p0001.parquet": {
+            "absent": true
+          }
+        }
+      }
+    }
+  ],
+  "answers": [
+    {
+      "decide": {
+        "state": {
+          "message": "Which test is failing?"
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    }
+  ],
+  "import": "recall://codex/Users/alex/src/acme-api"
+}

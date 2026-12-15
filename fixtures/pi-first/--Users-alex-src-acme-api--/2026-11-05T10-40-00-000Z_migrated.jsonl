@@ -1,0 +1,3 @@
+{"type":"session","version":2,"id":"migrated","timestamp":"2026-11-05T10:40:00.000Z","cwd":"/Users/alex/src/acme-api"}
+{"type":"message","id":"migr0001","parentId":null,"timestamp":"2026-11-05T10:40:01.000Z","message":{"role":"user","content":"Tidy the logs.","timestamp":1793875200000}}
+{"type":"message","id":"migr0002","parentId":"migr0001","timestamp":"2026-11-05T10:40:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Tidied.","textSignature":"a text signature is dropped"}],"api":"anthropic-messages","provider":"anthropic","model":"claude-sonnet-4-5","usage":{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1793875201000}}

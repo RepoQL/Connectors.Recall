@@ -1,0 +1,2 @@
+{"uuid":"f1f1f1f1-0000-4000-8000-000000000001","sessionId":"f1f1f1f1-1111-4222-8333-944455556666","timestamp":"2026-11-05T08:00:00.000Z","cwd":"c:\\src\\acme","gitBranch":"feat/windows","type":"user","message":{"role":"user","content":"Port the build."}}
+{"uuid":"f1f1f1f1-0000-4000-8000-000000000002","sessionId":"f1f1f1f1-1111-4222-8333-944455556666","timestamp":"2026-11-05T08:01:00.000Z","cwd":"c:\\src\\acme","gitBranch":"feat/windows","type":"assistant","message":{"id":"w1","role":"assistant","content":[{"type":"text","text":"Ported."}]}}

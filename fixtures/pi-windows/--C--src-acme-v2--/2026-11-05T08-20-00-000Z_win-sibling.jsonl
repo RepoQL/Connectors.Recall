@@ -1,0 +1,2 @@
+{"type":"session","version":3,"id":"win-sibling","timestamp":"2026-11-05T08:20:00.000Z","cwd":"C:\\src\\acme-v2"}
+{"type":"message","id":"wins0001","parentId":null,"timestamp":"2026-11-05T08:20:01.000Z","message":{"role":"user","content":"Port the other one.","timestamp":1793866800000}}

@@ -1,0 +1,5 @@
+.DS_Store
+.repoql/
+*.nupkg
+dist/
+node_modules/

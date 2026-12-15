@@ -1,0 +1,1 @@
+{"uuid":"c8c8c8c8-0000-4000-8000-000000000000","sessionId":"c8c8c8c8-1111-4222-8333-944455556666","timestamp":"2099-12-31T22:00:00.000Z","cwd":"/Users/alex/src/acme-api","gitBranch":"feat/retry","type":"assistant","message":{"id":"m0","role":"assistant","content":[{"type":"thinking","thinking":"one","signature":"a signature is dropped"}]}}

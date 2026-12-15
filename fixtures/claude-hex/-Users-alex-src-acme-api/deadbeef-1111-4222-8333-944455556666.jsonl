@@ -1,0 +1,2 @@
+{"uuid":"deadbeef-0000-4000-8000-000000000001","sessionId":"deadbeef-1111-4222-8333-944455556666","timestamp":"2026-11-05T08:20:00.000Z","cwd":"/Users/alex/src/acme-api","gitBranch":"feat/hex","type":"user","message":{"role":"user","content":"Check the hex tool."}}
+{"uuid":"deadbeef-0000-4000-8000-000000000002","sessionId":"deadbeef-1111-4222-8333-944455556666","timestamp":"2026-11-05T08:21:00.000Z","cwd":"/Users/alex/src/acme-api","gitBranch":"feat/hex","type":"assistant","message":{"id":"h1","role":"assistant","content":[{"type":"text","text":"Checked the hex tool."}]}}

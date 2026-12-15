@@ -1,0 +1,2 @@
+{"timestamp":"2026-11-05T12:00:00.000Z","type":"session_meta","payload":{"id":"019a5f2e-7c1d-7000-8000-00000000000d","timestamp":"2026-11-05T12:00:00.000Z","cwd":"/Users/alex/src/acme-api","git":{"branch":"feature/codex"},"source":{"subagent":{"other":"guardian"}},"parent_thread_id":"019a5f2e-7c1d-7000-8000-00000000000a","thread_source":"guardian_review"}}
+{"timestamp":"2026-11-05T12:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"A copied request."}]}}

@@ -1,0 +1,2 @@
+{"type":"session","version":3,"id":"sibling-v2","timestamp":"2026-11-05T11:30:00.000Z","cwd":"/Users/alex/src/acme-api-v2"}
+{"type":"message","id":"sibl0001","parentId":null,"timestamp":"2026-11-05T11:30:01.000Z","message":{"role":"user","content":"Port the client.","timestamp":1793878200000}}

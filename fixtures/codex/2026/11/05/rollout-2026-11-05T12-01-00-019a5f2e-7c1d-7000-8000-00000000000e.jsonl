@@ -1,0 +1,2 @@
+{"timestamp":"2026-11-05T12:00:00.000Z","type":"session_meta","payload":{"id":"019a5f2e-7c1d-7000-8000-00000000000e","timestamp":"2026-11-05T12:00:00.000Z","cwd":"/Users/alex/src/acme-api","git":{"branch":"feature/codex"}}}
+{"timestamp":"2026-11-05T12:00:01.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"New rollout for a resumed thread."}]}}

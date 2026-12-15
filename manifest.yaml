@@ -1,0 +1,45 @@
+package:
+  id: RepoQL.Connectors.Recall
+  version: 1.0.0-preview.1
+  authors: RepoQL
+scheme: recall
+title: Coding agent session history
+summary: Keeps both sides of one project's Claude Code, Codex or pi conversations, with bounded unredacted turns, reply passages and file mentions retained long term. Raw tool detail expires after 90 days. Import each harness separately.
+calls: [parse, fetch, analyze, render]
+recordsVersion: 1
+# Full content is kept as rows, each at most this size, and a first pass commits about 1 GB of them.
+maxValueBytes: 131072
+uri:
+  example: recall://claude/Users/alex/src/acme-api
+# Transcripts change every few seconds while a session runs, and a changed transcript is read again whole, so recall
+# reads on a short interval rather than on every change.
+fetchIntervalSeconds: 300
+fullFetchIntervalSeconds: 86400
+# One transcript can be over 100 MB, almost all of it tool output, and the source folder reads a file whole.
+memoryMiB: 1024
+# Published session and attachment parts are compressed. The database also holds their working rows.
+workspaceMiB: 10240
+settings:
+  - name: LARGE_TRANSCRIPT_BYTES
+    note: A transcript past this size is read at most every 30 minutes while it grows, and once it goes quiet. A call starts no file past three times this size unless it is the call's first.
+    default: "32000000"
+embedding: structure
+source:
+  roots:
+    claude:
+      default: "~/.claude/projects"
+      title: Claude Code projects
+      note: Reads the transcripts of the project an import names and of that project's worktrees, read-only. Nothing is written to the folder.
+      optional: true
+    codex:
+      default: "~/.codex/sessions"
+      title: Codex sessions
+      note: Reads plain and Zstandard-compressed rollouts under year/month/day. Only threads whose initial cwd is in this project are kept.
+      optional: true
+    pi:
+      default: "~/.pi/agent/sessions"
+      title: pi sessions
+      note: Reads the session files of the project an import names and of the folders under it, read-only. Nothing is written to the folder.
+      optional: true
+# Labels typed messages and summarizes quiet main sessions from selected exchanges, report excerpts and observed outcomes.
+inference: true

@@ -1,0 +1,3 @@
+{"type":"session","version":3,"id":"Daily","timestamp":"2026-11-07T08:00:00.000Z","cwd":"/Users/alex/src/acme-api"}
+{"type":"message","id":"aily0001","parentId":null,"timestamp":"2026-11-07T08:00:01.000Z","message":{"role":"user","content":"Plan the day.","timestamp":1794038400000}}
+{"type":"message","id":"aily0002","parentId":"aily0001","timestamp":"2026-11-07T08:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Planned.","textSignature":"a text signature is dropped"}],"api":"anthropic-messages","provider":"anthropic","model":"claude-sonnet-4-5","usage":{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1794038401000}}
