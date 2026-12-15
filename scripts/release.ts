@@ -35,6 +35,6 @@ if (import.meta.main) {
   const api = (endpoint: string, query: string) => output('gh', 'api', `repos/${repo}/${endpoint}`, '--jq', query);
   const args = releaseArgs(repo, tag, sha, api('commits/' + tag, '.sha'),
     api('compare/' + sha + '...main', '.merge_base_commit.sha'), artifact);
-  assert.equal(api('immutable-releases', '.enabled'), 'true', 'Enable immutable releases first');
+  // Only admins can read the repository setting. The feed checks the actual release's immutable flag.
   if (process.argv[2] === 'publish') run('gh', ...args);
 }

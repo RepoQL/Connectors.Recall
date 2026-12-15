@@ -97,6 +97,11 @@ jobs:
   feed:
     name: Verify NuGet feed
     needs: [source, package, release]
+    permissions:
+      contents: read
+      attestations: read
+    outputs:
+      uploaded: ${{ steps.upload.outcome }}
     if: >-
       always() && !cancelled() && needs.source.result == 'success' &&
       (needs.package.result == 'success' || needs.source.outputs.ready == 'false') &&
@@ -115,15 +120,22 @@ jobs:
       - run: node scripts/feed.ts build
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: actions/upload-pages-artifact@v5.0.0
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+      - id: upload
+        uses: actions/upload-pages-artifact@v5.0.0
+        # A fresh fork has no releases to publish.
+        if: >-
+          github.event_name != 'pull_request' &&
+          (github.ref == 'refs/heads/main' || github.ref_type == 'tag') &&
+          hashFiles('dist/feed/index.json') != ''
         with:
           path: dist/feed
 
   deploy:
     name: Deploy Pages
     needs: feed
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+    if: >-
+      !cancelled() && needs.feed.result == 'success' && needs.feed.outputs.uploaded == 'success' &&
+      github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
     permissions:
       pages: write
       id-token: write
@@ -142,6 +154,7 @@ jobs:
   smoke:
     name: Verify anonymous download
     needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
