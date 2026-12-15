@@ -1,4 +1,4 @@
-// RQL=/path/to/rql node --test codex.test.mjs (Node with node:zlib Zstandard support)
+// RQL=/path/to/rql node --test tests/integration/codex.test.mjs (Node with node:zlib Zstandard support)
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { zstdCompressSync } from 'node:zlib';
 
 test('compacting and reopening a rollout keeps the thread, call numbers and sealed lookup', t => {
-  const here = fileURLToPath(new URL('.', import.meta.url));
+  const here = fileURLToPath(new URL('../../', import.meta.url));
   const suite = JSON.parse(readFileSync(join(here, 'suite.codex.json'), 'utf8'));
   const [plain] = suite.generations;
   const dir = mkdtempSync(join(tmpdir(), 'recall-codex-'));

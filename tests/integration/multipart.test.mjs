@@ -1,5 +1,5 @@
 // Exercise the actual renderer across a byte split without checking in a multi-megabyte fixture.
-// Run with a schema v2 CLI: RQL=/path/to/rql node --test multipart.test.mjs
+// Run with a schema v2 CLI: RQL=/path/to/rql node --test tests/integration/multipart.test.mjs
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 test('passages on both sides of a split link to the file that owns each source', t => {
-  const suite = JSON.parse(readFileSync(new URL('suite.json', import.meta.url), 'utf8'));
+  const suite = JSON.parse(readFileSync(new URL('../../suite.json', import.meta.url), 'utf8'));
   const [seed] = suite.generations;
   const { rows } = seed;
   const session = Object.values(rows).find(row => row.value.transcript).value;
@@ -38,6 +38,6 @@ test('passages on both sides of a split link to the file that owns each source',
   const fixture = join(dir, 'suite.json');
   const generation = { ...seed, name: 'a reply on each side of a split', expect: { paths } };
   writeFileSync(fixture, JSON.stringify({ ...suite, generations: [generation] }));
-  const connector = fileURLToPath(new URL('connector.ts', import.meta.url));
+  const connector = process.env.RECALL_MODULE ?? fileURLToPath(new URL('../../connector.ts', import.meta.url));
   execFileSync(process.env.RQL ?? 'rql', ['connector', 'test', connector, '--fixtures', fixture], { stdio: 'inherit' });
 });

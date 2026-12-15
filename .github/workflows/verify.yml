@@ -1,0 +1,120 @@
+name: Verify Recall
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recall-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  source:
+    name: Reader, fixtures and docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install missing command dialects
+        run: |
+          if ! command -v rg || ! command -v zsh || ! command -v jq; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ripgrep zsh jq
+          fi
+      - run: bash scripts/check.sh
+
+  runtime:
+    name: Resolve public RepoQL version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - id: resolve
+        env:
+          VERSION: ${{ vars.RQL_VERSION }}
+        run: |
+          PINNED=$VERSION
+          if [[ -z "$VERSION" ]]; then
+            VERSION=$(curl -fsSL --retry 3 https://downloads.repoql.ai/latest/version.txt)
+          fi
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::Invalid RepoQL version'; exit 1; }
+          if [[ ${VERSION%%.*} -lt 2 ]]; then
+            message="RepoQL $VERSION lacks connector Parquet support. Package tests did not run. Releases require RepoQL 2.0 or later."
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$GITHUB_REF_TYPE" == tag || -n "${PINNED:-}" ]]; then
+              echo "::error::$message"
+              exit 1
+            fi
+            echo "::warning::$message"
+            exit 0
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Build and test the installable package
+    needs: runtime
+    if: needs.runtime.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: RepoQL/RepoQL/setup-rql@38ff8bf30d2bf9ffb73ef0a04528600e26112670
+        with:
+          version: ${{ needs.runtime.outputs.version }}
+      - name: Type-check, pack, verify provenance and replay all harnesses
+        run: |
+          tag=''
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
+          bash scripts/package.sh "$tag"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: recall-${{ github.sha }}
+          path: |
+            dist/*.nupkg
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 5
+
+  release:
+    name: Publish verified tag
+    needs: [source, package]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # A fresh runner publishes the verified bytes. It never executes repository code.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: recall-${{ github.sha }}
+          path: dist
+      - name: Verify and publish without replacing a previous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: |
+          shasum -a 256 -c SHA256SUMS
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" ./*.nupkg SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${flags[@]}"

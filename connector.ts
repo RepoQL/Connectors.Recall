@@ -1,13 +1,14 @@
-// Recall: the history of one project's Claude Code, Codex or pi sessions, read from the harness's local sessions folder. An import
-// reads one harness, named by its URI's authority: recall://claude/<path>, recall://codex/<path> or recall://pi/<path>.
+// Recall | Start with example/suite.json. It follows one file from a Codex read to a correction months later.
 //
-//   rql connector test connector.ts --fixtures suite.json
-//
-// fetch reads each transcript whose size or modified time moved. It keeps what the person typed, what the agent said and
-// each tool call with what it worked out, for search and for the views, and it keeps every item the transcript held, in
-// order, as rows that render writes out as Parquet lookups. analyze asks the model what each typed message is for, summarizes
-// quiet sessions and joins pieces of work. render writes one RQL object per session, subagent and decision, the lookups,
-// the landed pull requests, now.md and overview.md. Raw detail leaves after 90 days. The turns and their authored replies stay.
+// Find the symbol for the question you have. See docs/design.md for the trade-offs.
+//   Recall.parse       Which project did we agree to read?
+//   Recall.fetch       Which transcripts changed, and where can a later call resume?
+//   readClaudeCode, readCodex, readPi    What happened in this harness?
+//   Recorder.take      Who said it, what were they answering, and which files came up?
+//   Recall.analyze     What can we infer once the session goes quiet?
+//   selectEvidence    Which exchanges fit the model budget without separating a reply from its question?
+//   Recall.render      Which searchable files and raw lookups need to change?
+//   sql/experience.sql How does a future reader get back to the original conversation?
 //
 // What fetch keeps, in the import's database:
 //
@@ -131,9 +132,23 @@ type Act = 'ruling' | 'correction' | 'preference' | 'instruction' | 'question' |
 interface Situation { question: string; proposal: string; turn: string }
 interface Summary { basis: string; headline: string; lines: string[]; situations?: Situation[] }
 
-// ---- Constants --------------------------------------------------------------------------------------------------
-
+// ---- Policy for a fork ------------------------------------------------------------------------------------------
+// A shorter raw window cannot retract a quote in a retained reply. A longer one cannot restore discarded data.
+// Keep the retention promise in the manifest, README and help in sync. Test the boundary with suite.codex.json.
+const KEPT_MS = 90 * 24 * 60 * 60 * 1000;
 const TURN_TEXT = 4000;
+const PASSAGE_CHARS = 16_000;
+const TURN_PATHS = 24;
+const TURN_PATH_BYTES = 2048;
+
+// Wait for a pause before sealing lookups and summarizing. Bound the entire evidence block including its labels.
+const QUIET_MS = 60 * 60 * 1000;
+const SUMMARY_CHARS = 24_000;
+// Optional on the next ordinary summary. Their absence never invalidates an existing one.
+const SITUATIONS = 2;
+const DECISION_ACTS: Act[] = ['ruling', 'correction', 'preference', 'change_report'];
+
+// ---- Storage and work limits ------------------------------------------------------------------------------------
 const CALL_INPUT = 600;
 const ERROR_TEXT = 600;
 // An RQL object holds at most 4,096 nodes and 2 MiB, so a large session is written as parts within these bounds.
@@ -164,8 +179,6 @@ const EXPIRY_PAGE = 2000;
 const ITEM_BATCH = 500;
 const ITEM_BATCH_CHARS = 2_000_000;
 const EXPIRY_PARTS = 50;
-const KEPT_MS = 90 * 24 * 60 * 60 * 1000;
-const DECISION_ACTS: Act[] = ['ruling', 'correction', 'preference', 'change_report'];
 const LOOKUP_COLUMNS = {
   transcript: 'varchar', item: 'bigint', slice: 'bigint', at_time: 'varchar', turn: 'varchar',
   call_key: 'varchar', kind: 'varchar', detail: 'varchar', chars: 'bigint', text: 'varchar',
@@ -176,18 +189,14 @@ const HINT_COLUMNS = ['transcript', 'hint', 'at_time', 'concept', 'hook_event', 
 const CALL_DECISIONS = 750;
 const CALL_COMPLETIONS = 18;
 const ANALYZE_PAGE = 200;
-const QUIET_MS = 60 * 60 * 1000;
-// Raised when how a transcript is read changes, so that every transcript is read again though its file has not moved.
+// ---- Reprocessing -----------------------------------------------------------------------------------------------
+// Raise READ_FORM only when unchanged transcripts need to be read again.
 const READ_FORM = 14;
-// Raised when the request for a summary changes, so that every summary kept is asked for again.
+// Raising SUMMARY_FORM requests fresh model work for existing summaries. Keep additive fields optional when possible.
 const SUMMARY_FORM = 4;
-// Situations are optional on the next ordinary summary. Their absence never invalidates an existing one.
-const SITUATIONS = 2;
-// The kit has no tokenizer. Budget the entire evidence block, including its source labels.
-const SUMMARY_CHARS = 24_000;
-const PASSAGE_CHARS = 16_000;
 // Models answered the instruction "Line 1: one sentence of ..." with its words: "one sentence: ...", "one sentence — ...".
 const ECHOED_LABEL = /^(?:[*_\s]*(?:line\s*1|one[ -]sentence(?: of at most \d+ words)?|headline|summary)[*_\s]*(?:[:—–]|-\s)[*_\s]*)+/i;
+// ---- Joining sessions -------------------------------------------------------------------------------------------
 const PIECE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 // A name more sessions than this hold is a shared place, not a piece of work.
 const PIECE_KEY_HOLDERS = 10;
@@ -443,9 +452,6 @@ function insideProject(command: string, project: string): boolean {
 // The most paths a call keeps, and the longest a word can be and still be read as one.
 const CALL_PATHS = 8;
 const PATH_CHARS = 300;
-// Keep each turn small even when one prompt leads to hundreds of tool calls.
-const TURN_PATHS = 24;
-const TURN_PATH_BYTES = 2048;
 /**
  * The commands whose first plain word is a pattern or a script, each with the options that take a word of their own. A
  * `script` option's word is the pattern or script itself, and a `from` option's word is the file that holds it; after
@@ -1591,7 +1597,10 @@ class Recorder {
   private readonly early: { item: () => Item; line: string }[] = [];
   private line = '';
 
-  constructor(facts: SessionFacts, private readonly keepItem: Keep) {
+  private readonly keepItem: Keep;
+
+  constructor(facts: SessionFacts, keepItem: Keep) {
+    this.keepItem = keepItem;
     this.project = facts.project;
     this.session = {
       id: facts.id, transcript: facts.transcript, parent: facts.parent, folder: facts.folder, worktree: facts.worktree, cwd: null, title: null, started: '', ended: '',
