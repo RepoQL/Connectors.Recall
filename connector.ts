@@ -3,7 +3,7 @@
 // Find the symbol for the question you have. See docs/design.md for the trade-offs.
 //   Recall.parse       Which project did we agree to read?
 //   Recall.fetch       Which transcripts changed, and where can a later call resume?
-//   readClaudeCode, readCodex, readPi    What happened in this harness?
+//   readClaudeCode, readCodex, readPi, readAntigravity    What happened in this harness?
 //   Recorder.take      Who said it, what were they answering, and which files came up?
 //   Recall.analyze     What can we infer once the session goes quiet?
 //   selectEvidence    Which exchanges fit the model budget without separating a reply from its question?
@@ -189,6 +189,8 @@ const HINT_COLUMNS = ['transcript', 'hint', 'at_time', 'concept', 'hook_event', 
 const CALL_DECISIONS = 750;
 const CALL_COMPLETIONS = 18;
 const ANALYZE_PAGE = 200;
+const SUMMARY_SCAN_PAGE = 500;
+const LEGACY_OPENED_PAGE = 2000;
 // ---- Reprocessing -----------------------------------------------------------------------------------------------
 // Raise READ_FORM only when unchanged transcripts need to be read again.
 const READ_FORM = 14;
@@ -587,7 +589,7 @@ function shellPaths(command: string, cwd: string | null): string[] {
 
 const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 /** A session's pull requests, without one a command named in another repository. */
-const pullsOf = (session: Session, repo: string | null): number[] =>
+const pullsOf = (session: Pick<Session, 'pulls' | 'pullRepos' | 'namedRepos'>, repo: string | null): number[] =>
   session.pulls.filter(pull => {
     const repos = session.pullRepos?.[pull];
     if (repos?.length) return !repo || repos.some(r => r === null || sameRepo(r, repo));
@@ -2621,6 +2623,342 @@ function readPiTranscript(text: string, header: PiHeader, transcript: string, pa
   return { ...recorder.finish(), stopped: false };
 }
 
+// ---- Antigravity's reader -------------------------------------------------------------------------------------------
+
+/** Summary metadata Antigravity keeps for one conversation in agyhub_summaries_proto.pb, annotations or subagents. */
+interface AntigravityMeta {
+  id: string; title: string | null; workspaces: string[]; repo: string | null; branch: string | null;
+  parent: string | null; root: string | null; role: string | null; worktree: string | null;
+}
+
+/** Converts an Antigravity file:// workspace URI into recall's normalized folder path. */
+function antigravityFileUri(uri: string): string | null {
+  if (!/^file:\/\//i.test(uri)) return null;
+  let rest = uri.replace(/^file:\/\/(?:localhost)?/i, '');
+  try { rest = decodeURIComponent(rest); } catch { /* Keep raw percent sequences if malformed. */ }
+  const normalized = recallPath(rest).replace(/\/+$/, '');
+  return normalized || null;
+}
+
+interface ProtoField { field: number; wire: number; bytes?: Uint8Array; from?: number; to?: number }
+
+/** Reads length-delimited and scalar fields from one protobuf message slice, stopping cleanly on truncation. */
+function decodeProto(bytes: Uint8Array, from = 0, to = bytes.length): ProtoField[] {
+  const fields: ProtoField[] = [];
+  let i = from;
+  const varint = (): number | null => {
+    let value = 0, mult = 1;
+    while (i < to) {
+      const b = bytes[i++];
+      if (mult <= 0x200000000000) value += (b & 0x7f) * mult;
+      if ((b & 0x80) === 0) return value;
+      mult *= 128;
+      if (mult > 1e20) return null;
+    }
+    return null;
+  };
+  while (i < to) {
+    const tag = varint();
+    if (tag === null || tag <= 0) break;
+    const field = Math.floor(tag / 8), wire = tag & 7;
+    if (wire === 0) {
+      if (varint() === null) break;
+      fields.push({ field, wire });
+    } else if (wire === 1) {
+      if (i + 8 > to) break;
+      i += 8;
+      fields.push({ field, wire });
+    } else if (wire === 2) {
+      const len = varint();
+      if (len === null || len < 0 || i + len > to) break;
+      fields.push({ field, wire, bytes, from: i, to: i + len });
+      i += len;
+    } else if (wire === 5) {
+      if (i + 4 > to) break;
+      i += 4;
+      fields.push({ field, wire });
+    } else break;
+  }
+  return fields;
+}
+
+function protoString(f: ProtoField): string {
+  if (f.wire !== 2 || !f.bytes || f.from === undefined || f.to === undefined) return '';
+  try { return codexText(f.bytes, f.from, f.to); } catch { return ''; }
+}
+
+/** Parses Antigravity's agyhub_summaries_proto.pb map<string, TrajectorySummary> into per-conversation metadata. */
+function parseAntigravitySummaries(bytes: Uint8Array): Map<string, AntigravityMeta> {
+  const out = new Map<string, AntigravityMeta>();
+  const addWs = (target: AntigravityMeta, raw: string) => {
+    const path = antigravityFileUri(raw);
+    if (path && !target.workspaces.includes(path)) target.workspaces.push(path);
+  };
+  const readWorkspaceMeta = (target: AntigravityMeta, f: ProtoField) => {
+    if (f.wire !== 2 || !f.bytes || f.from === undefined || f.to === undefined) return;
+    for (const sub of decodeProto(f.bytes, f.from, f.to)) {
+      if (sub.field === 1 && sub.wire === 2) addWs(target, protoString(sub));
+      else if (sub.field === 3 && sub.wire === 2 && sub.bytes && sub.from !== undefined && sub.to !== undefined) {
+        for (const repoField of decodeProto(sub.bytes, sub.from, sub.to)) {
+          if (repoField.field === 1 && repoField.wire === 2 && !target.repo) {
+            const r = protoString(repoField).trim();
+            if (/^[^/\s]+\/[^/\s]+$/.test(r)) target.repo = r;
+          }
+        }
+      } else if (sub.field === 4 && sub.wire === 2 && !target.branch) {
+        const b = protoString(sub).trim();
+        if (b) target.branch = b;
+      }
+    }
+  };
+  for (const entry of decodeProto(bytes)) {
+    if (entry.field !== 1 || entry.wire !== 2 || !entry.bytes || entry.from === undefined || entry.to === undefined) continue;
+    let id = '', summaryField: ProtoField | undefined;
+    for (const part of decodeProto(entry.bytes, entry.from, entry.to)) {
+      if (part.field === 1 && part.wire === 2) id = protoString(part).trim();
+      else if (part.field === 2 && part.wire === 2) summaryField = part;
+    }
+    if (!TRANSCRIPT.test(id) || !summaryField || !summaryField.bytes || summaryField.from === undefined || summaryField.to === undefined) continue;
+    const meta: AntigravityMeta = { id, title: null, workspaces: [], repo: null, branch: null, parent: null, root: null, role: null, worktree: null };
+    let autoTitle: string | null = null, userTitle: string | null = null;
+    for (const f of decodeProto(summaryField.bytes, summaryField.from, summaryField.to)) {
+      if (f.field === 1 && f.wire === 2) {
+        const t = protoString(f).trim();
+        if (t) autoTitle = t;
+      } else if (f.field === 9) {
+        readWorkspaceMeta(meta, f);
+      } else if (f.field === 15 && f.wire === 2 && f.bytes && f.from !== undefined && f.to !== undefined) {
+        for (const ann of decodeProto(f.bytes, f.from, f.to)) {
+          if (ann.field === 1 && ann.wire === 2) {
+            const t = protoString(ann).trim();
+            if (t) userTitle = t;
+          }
+        }
+      } else if (f.field === 17 && f.wire === 2 && f.bytes && f.from !== undefined && f.to !== undefined) {
+        for (const m of decodeProto(f.bytes, f.from, f.to)) {
+          if (m.field === 1) readWorkspaceMeta(meta, m);
+          else if (m.field === 5 && m.wire === 2) { const p = protoString(m).trim(); if (TRANSCRIPT.test(p)) meta.parent = p; }
+          else if (m.field === 6 && m.wire === 2) { const r = protoString(m).trim(); if (TRANSCRIPT.test(r)) meta.root = r; }
+          else if (m.field === 7 && m.wire === 2) addWs(meta, protoString(m));
+          else if (m.field === 8 && m.wire === 2 && m.bytes && m.from !== undefined && m.to !== undefined) {
+            for (const desc of decodeProto(m.bytes, m.from, m.to)) {
+              if (desc.field === 2 && desc.wire === 2 && !meta.role) meta.role = protoString(desc).trim() || null;
+              else if (desc.field === 10 && desc.wire === 2 && !meta.worktree) meta.worktree = protoString(desc).trim() || null;
+            }
+          }
+        }
+      }
+    }
+    meta.title = userTitle ?? autoTitle;
+    if (!meta.worktree) {
+      const wt = meta.workspaces.find(w => /\/worktrees\/[0-9a-f-]{36}\/([^/]+)$/.test(w));
+      if (wt) meta.worktree = /\/worktrees\/[0-9a-f-]{36}\/([^/]+)$/.exec(wt)?.[1] ?? null;
+    }
+    out.set(id, meta);
+  }
+  return out;
+}
+
+/** Extracts a user-renamed title from Antigravity's annotations/<id>.pbtxt file. */
+function parseAntigravityAnnotation(text: string): string | null {
+  const m = /(?:^|\s)title\s*:\s*"((?:\\.|[^"\\])*)"/.exec(text);
+  if (!m) return null;
+  const title = m[1].replace(/\\(["\\nt])/g, (_, ch: string) => ch === 'n' ? '\n' : ch === 't' ? '\t' : ch).trim();
+  return title || null;
+}
+
+const ANTIGRAVITY_FAMILIES = new Map<string, Family>([
+  ['run_command', 'shell'], ['read_file', 'read'], ['view_file', 'read'], ['view_file_outline', 'read'], ['view_code_item', 'read'],
+  ['edit_file', 'edit'], ['write_file', 'edit'], ['replace_file_content', 'edit'], ['multi_replace_file_content', 'edit'], ['write_to_file', 'edit'],
+  ['grep_search', 'search'], ['find_by_name', 'search'], ['list_dir', 'search'], ['search_web', 'search'],
+]);
+
+function antigravityUserText(content: string): string {
+  const req = /<USER_REQUEST>\r?\n?([\s\S]*?)\r?\n?<\/USER_REQUEST>/.exec(content);
+  return (req ? req[1] : content).trim();
+}
+
+function antigravitySystemMessage(content: string): { sender: string; body: string } | null {
+  const m = /<SYSTEM_MESSAGE>\r?\n\[Message\]\s+timestamp=\S+\s+sender=(\S+)\s+priority=\S+\s+content=([\s\S]*?)\r?\n<\/SYSTEM_MESSAGE>/.exec(content);
+  return m ? { sender: m[1], body: m[2].trim() } : null;
+}
+
+function antigravityMediaBlocks(media: unknown): Block[] {
+  if (!Array.isArray(media)) return [];
+  const out: Block[] = [];
+  for (const item of media) {
+    if (!item || typeof item !== 'object') continue;
+    const mime = typeof (item as { mime_type?: unknown }).mime_type === 'string' ? (item as { mime_type: string }).mime_type : '';
+    const uri = typeof (item as { uri?: unknown }).uri === 'string' ? (item as { uri: string }).uri : '';
+    const detail = mime || 'media';
+    const text = uri || JSON.stringify(item);
+    out.push({ kind: mime.startsWith('image/') ? 'image' : 'other', detail, text: () => text });
+  }
+  return out;
+}
+
+function antigravityMapPath(raw: string, worktreeRoot: string | null, project: string): string {
+  const normalized = recallPath(raw).replace(/\\/g, '/');
+  if (worktreeRoot && (normalized === worktreeRoot || normalized.startsWith(`${worktreeRoot}/`)))
+    return `${project}${normalized.slice(worktreeRoot.length)}`;
+  return normalized;
+}
+
+function antigravityCall(tc: any, at: string, id: string, worktreeRoot: string | null, project: string): CallEvent {
+  const rawName = String(tc?.name ?? 'tool');
+  const rawArgs = tc?.args && typeof tc.args === 'object' ? tc.args as Record<string, unknown> : {};
+  let name = rawName, tool = rawName, server: string | null = null;
+  let input: Record<string, unknown> = rawArgs;
+  if (rawName === 'call_mcp_tool' && typeof rawArgs.ServerName === 'string' && typeof rawArgs.ToolName === 'string') {
+    server = rawArgs.ServerName;
+    tool = rawArgs.ToolName;
+    name = `mcp__${server}__${tool}`;
+    input = rawArgs.Arguments && typeof rawArgs.Arguments === 'object' ? rawArgs.Arguments as Record<string, unknown> : {};
+  } else {
+    const mcp = /^mcp__([^_]+(?:_[^_]+)*)__(.+)$/.exec(rawName);
+    if (mcp) { server = mcp[1]; tool = mcp[2]; }
+  }
+  const family: Family = server ? '' : ANTIGRAVITY_FAMILIES.get(tool) ?? '';
+  const command = family === 'shell' && typeof input.CommandLine === 'string' ? input.CommandLine : '';
+  const pathArg = typeof input.Path === 'string' ? input.Path
+    : typeof input.AbsolutePath === 'string' ? input.AbsolutePath
+    : typeof input.TargetFile === 'string' ? input.TargetFile
+    : typeof input.DirectoryPath === 'string' ? input.DirectoryPath : '';
+  const paths = pathArg ? [antigravityMapPath(pathArg, worktreeRoot, project)] : [];
+  const pattern = family === 'search' ? String(input.Query ?? input.Pattern ?? input.query ?? '') : '';
+  const withinArg = family === 'search' ? String(input.SearchPath ?? input.SearchDirectory ?? input.domain ?? '') : '';
+  const withinPath = withinArg ? antigravityMapPath(withinArg, worktreeRoot, project) : '';
+  return { type: 'call', at, id, name, tool, server, family, input, command, paths, pattern, within: withinPath, replayed: false };
+}
+
+function antigravityResult(row: any, at: string, callId: string | null, family: Family): ResultEvent & { bgTask?: string } {
+  const raw = typeof row.content === 'string' ? row.content : '';
+  const stripped = raw.replace(/^(?:(?:Created|Completed) At: [^\n]*\r?\n)+/, '');
+  const bg = /^Tool is running as a background task with task id: ([^\s\r\n]+)/.exec(stripped);
+  const exit = family === 'shell' ? /^Command exited with code (-?\d+)\.\r?\n(?:\r?\nCommand output:\r?\n?)?/.exec(stripped) : null;
+  const status = typeof row.status === 'string' ? row.status : '';
+  const declined = status === 'CANCELED' || stripped.trim() === 'Step was canceled';
+  const errStr = typeof row.error === 'string' && row.error.trim() ? row.error.trim() : '';
+  const exited = exit !== null;
+  const failed = declined || status === 'ERROR' || status === 'INVALID' || !!errStr || (exited && Number(exit[1]) !== 0);
+  const pending = !failed && (status === 'RUNNING' || bg !== null);
+  const body = exit ? stripped.slice(exit[0].length) : stripped;
+  const text = body || errStr;
+  const blocks: Block[] = [];
+  if (raw) blocks.push({ kind: 'text', detail: '', text: () => raw });
+  else if (errStr) blocks.push({ kind: 'text', detail: '', text: () => errStr });
+  blocks.push(...antigravityMediaBlocks(row.media));
+  return { type: 'result', at, call: callId, failed, declined, text, blocks, replayed: false, ...(pending ? { pending: true } : {}), ...(bg ? { bgTask: bg[1] } : {}) };
+}
+
+/** Reads an Antigravity transcript_full.jsonl (or transcript.jsonl) through the shared Recorder. */
+function readAntigravity(text: string, meta: AntigravityMeta | null, facts: SessionFacts, keep: Keep, stop: () => boolean): Read & { stopped: boolean } {
+  const rec = new Recorder(facts, keep);
+  const project = facts.project;
+  const worktreeRoot = meta?.workspaces.find(w => /\/worktrees\/[0-9a-f-]{36}\/[^/]+$/.test(w)) ?? null;
+  const initialCwd = meta?.workspaces.find(w => within(w, project)) ?? (worktreeRoot ? project : meta?.workspaces[0] ?? project);
+  const initialBranch = meta?.branch ?? null;
+  let placed = false;
+  if (meta?.title) rec.take({ type: 'title', title: meta.title }, '');
+  const pending: { id: string; family: Family }[] = [];
+  const bgTasks = new Map<string, { id: string; family: Family }>();
+  let sawPerson = false;
+
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (stop()) return { session: rec.session, turns: [], calls: [], passages: new Map(), stopped: true };
+    const line = lines[i].replace(/\r$/, '');
+    if (!line.trim()) continue;
+    let row: any;
+    try { row = JSON.parse(line); } catch { rec.take({ type: 'unread' }, ''); continue; }
+    if (!row || typeof row !== 'object' || typeof row.type !== 'string') { rec.take({ type: 'unread' }, line); continue; }
+    const at = codexTime(row.created_at) ?? '';
+    const step = row.step_index ?? i;
+    const take = (event: SessionEvent) => rec.take(event, line);
+    if (!placed && at) {
+      take({ type: 'place', at, cwd: initialCwd, branch: initialBranch });
+      placed = true;
+    } else if (at) {
+      take({ type: 'place', at, cwd: null, branch: null });
+    }
+
+    if (row.type === 'USER_INPUT') {
+      pending.length = 0;
+      const content = typeof row.content === 'string' ? antigravityUserText(row.content) : '';
+      const blocks: Block[] = [];
+      if (content) blocks.push({ kind: 'text', detail: '', text: () => content });
+      blocks.push(...antigravityMediaBlocks(row.media));
+      if (content || blocks.length) {
+        const kind = facts.parent !== null && !sawPerson ? 'brief' : 'typed';
+        sawPerson = true;
+        take({ type: 'person', at, text: content, kind, blocks, id: `s${step}`, replayed: false });
+      }
+    } else if (row.type === 'SYSTEM_MESSAGE') {
+      const raw = typeof row.content === 'string' ? row.content : '';
+      const msg = antigravitySystemMessage(raw);
+      if (msg) {
+        const done = /^Task id "([^"]+)" finished with result:\r?\n([\s\S]*)$/.exec(msg.body);
+        const canceled = /^Task id "([^"]+)" was canceled/.exec(msg.body);
+        if (done && bgTasks.has(done[1])) {
+          const orig = bgTasks.get(done[1])!;
+          bgTasks.delete(done[1]);
+          const body = done[2].replace(/\r?\nLog: file:\/\/\/[^\n]*\s*$/, '');
+          const exit = orig.family === 'shell' ? /^Command exited with code (-?\d+)\.\r?\n(?:\r?\nCommand output:\r?\n?)?/.exec(body) : null;
+          const failed = exit !== null && Number(exit[1]) !== 0;
+          const said = exit ? body.slice(exit[0].length) : body;
+          take({ type: 'result', at, call: orig.id, failed, declined: false, text: said, blocks: [], replayed: false });
+        } else if (canceled && bgTasks.has(canceled[1])) {
+          const orig = bgTasks.get(canceled[1])!;
+          bgTasks.delete(canceled[1]);
+          take({ type: 'result', at, call: orig.id, failed: true, declined: true, text: msg.body, blocks: [], replayed: false });
+        } else if (facts.parent !== null && !sawPerson && (msg.sender === facts.parent || TRANSCRIPT.test(msg.sender)) && msg.body) {
+          sawPerson = true;
+          take({ type: 'person', at, text: msg.body, kind: 'brief', blocks: [{ kind: 'text', detail: '', text: () => msg.body }], id: `s${step}`, replayed: false });
+        }
+      }
+    } else if (row.type === 'PLANNER_RESPONSE') {
+      pending.length = 0;
+      const model = typeof row.model === 'string' && row.model ? row.model : null;
+      const inputTokens = Number(row.input_tokens) || 0, outputTokens = Number(row.output_tokens) || 0, cacheRead = Number(row.cache_read_tokens) || 0;
+      if (model || inputTokens || outputTokens || cacheRead)
+        take({ type: 'usage', model, input: inputTokens, output: outputTokens, cacheRead, cacheWrite: 0 });
+      if (typeof row.thinking === 'string' && row.thinking.trim())
+        take({ type: 'thinking', at, text: row.thinking });
+      if (typeof row.content === 'string' && row.content.trim())
+        take({ type: 'agent', id: `s${step}`, at, text: row.content, replayed: false });
+      if (Array.isArray(row.tool_calls)) {
+        for (let idx = 0; idx < row.tool_calls.length; idx++) {
+          const callId = `s${step}#${idx}`;
+          const call = antigravityCall(row.tool_calls[idx], at, callId, worktreeRoot, project);
+          take(call);
+          pending.push({ id: callId, family: call.family });
+        }
+      }
+      if (typeof row.error === 'string' && row.error.trim())
+        take({ type: 'note', at, noteType: 'error', body: () => row.error });
+    } else if (row.type === 'GENERIC') {
+      const matched = pending.shift();
+      const result = antigravityResult(row, at, matched?.id ?? null, matched?.family ?? '');
+      if (result.bgTask && matched) bgTasks.set(result.bgTask, matched);
+      take(result);
+    } else if (row.type === 'CHECKPOINT') {
+      pending.length = 0;
+      take({ type: 'compaction', at });
+      if (typeof row.content === 'string' && row.content.trim()) {
+        take({ type: 'note', at, noteType: 'compaction', body: () => row.content });
+        take({ type: 'handoff', at, text: row.content });
+      }
+    } else if (row.type === 'ERROR_MESSAGE') {
+      pending.length = 0;
+      const msg = typeof row.error === 'string' ? row.error : typeof row.content === 'string' ? row.content : '';
+      if (msg) take({ type: 'note', at, noteType: 'error', body: () => msg });
+    }
+  }
+  const done = rec.finish();
+  if (!done.session.repo && meta?.repo) done.session.repo = meta.repo;
+  return { ...done, stopped: false };
+}
+
 /** The key recall gave a session, which a subagent's record shares with its session: its own transcript's key, or its session's. */
 const keyOf = (session: Session): string => session.parent ?? session.transcript;
 
@@ -2708,35 +3046,48 @@ function markRecoveryAlongPaths(rows: { key: string; value: Call }[], aims: Map<
   }
 }
 
+const cmp = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
+
+type PieceSession = Pick<Session, 'started' | 'firstTyped' | 'briefsSent' | 'briefsSentAt' | 'sideTasks' | 'sideTasksAt' | 'branches' | 'pushed' | 'pulls' | 'pullRepos' | 'namedRepos' | 'opened' | 'trimmed'>;
+
 /**
  * Joins sessions into pieces of work: a brief one sent and the other started from, a working branch, or a pull request the
  * session opened or pushed to, and keeps each join's reason. A subagent's branches count as its session's. A session that
  * only merged or reviewed a pull request joins nothing.
  */
-function joinSessions(all: { key: string; value: Session }[], openedCalls: { session: string; transcript: string; call: Pick<Call, 'pulls' | 'head'> }[], repo: string | null): Map<string, Piece> {
-  const sessions = all.filter(row => !row.key.includes('/agent-')).sort((a, b) => a.value.started.localeCompare(b.value.started) || a.key.localeCompare(b.key));
+function joinSessions(all: { key: string; value: PieceSession }[], openedCalls: { session: string; transcript: string; call: Pick<Call, 'pulls' | 'head'> }[], repo: string | null): Map<string, Piece> {
+  const sessions = all.filter(row => !row.key.includes('/agent-')).sort((a, b) => cmp(a.value.started, b.value.started) || cmp(a.key, b.key));
   const byKey = new Map(sessions.map(row => [row.key, row.value]));
   const parent = new Map<string, string>(sessions.map(row => [row.key, row.key]));
   const find = (key: string): string => { let at = key; while (parent.get(at) !== at) at = parent.get(at)!; return at; };
   const join = (a: string, b: string) => { const x = find(a), y = find(b); if (x !== y) parent.set(x < y ? y : x, x < y ? x : y); };
   const why = new Map<string, string[]>();
-  const because = (key: string, reason: string) => { const held = why.get(key) ?? []; if (!held.includes(reason) && held.length < 6) why.set(key, [...held, reason]); };
+  const because = (key: string, reason: string) => {
+    let held = why.get(key);
+    if (!held) why.set(key, held = []);
+    if (!held.includes(reason) && held.length < 6) held.push(reason);
+  };
 
   // Every sending of each brief, with its sender and its instant. The same words can pass through several sessions, so the
   // words alone do not say who started whom: a session was started by the last sending before it began, by another session.
   // A row an older version wrote has no instants, and its sendings count from the session's start.
   type Sent = { key: string; at: string };
-  const sendings = (briefs: (row: { key: string; value: Session }) => [string[], string[] | undefined]): Map<string, Sent[]> => {
-    const all = new Map<string, Sent[]>();
+  const sendings = (briefs: (row: { key: string; value: PieceSession }) => [string[], string[] | undefined]): Map<string, Sent[]> => {
+    const map = new Map<string, Sent[]>();
     for (const row of sessions) {
       const [hashes, instants] = briefs(row);
-      hashes.forEach((brief, i) => all.set(brief, [...all.get(brief) ?? [], { key: row.key, at: instants?.[i] ?? row.value.started }]));
+      for (let i = 0; i < hashes.length; i++) {
+        const brief = hashes[i];
+        let list = map.get(brief);
+        if (!list) map.set(brief, list = []);
+        list.push({ key: row.key, at: instants?.[i] ?? row.value.started });
+      }
     }
-    return all;
+    return map;
   };
   const byBrief = sendings(row => [row.value.briefsSent, row.value.briefsSentAt]);
   const noticedBy = sendings(row => [row.value.sideTasks ?? [], row.value.sideTasksAt]);
-  const senderOf = (all: Map<string, Sent[]>, row: { key: string; value: Session }): string | undefined =>
+  const senderOf = (all: Map<string, Sent[]>, row: { key: string; value: PieceSession }): string | undefined =>
     (all.get(row.value.firstTyped ?? '') ?? []).filter(sent => sent.key !== row.key && sent.at <= row.value.started)
       .reduce<Sent | undefined>((last, sent) => !last || sent.at > last.at ? sent : last, undefined)?.key;
   const started = new Map<string, string>(), handed = new Map<string, string>();
@@ -2771,8 +3122,9 @@ function joinSessions(all: { key: string; value: Session }[], openedCalls: { ses
     // A subagent's pull request is on its own record, which its session may never have named.
     const holder = transcripts.get(transcript) ?? owner;
     const from = call.head && isWorkBranch(call.head) ? call.head : null;
-    for (const pull of call.pulls.filter(pull => pullsOf(holder, repo).includes(pull))) opened.push({ key, pull, from });
-    if (from) { add(onBranch, from, key); add(ownerBranches, key, from); }
+    const visible = call.pulls.filter(pull => pullsOf(holder, repo).includes(pull));
+    for (const pull of visible) opened.push({ key, pull, from });
+    if (from && visible.length) { add(onBranch, from, key); add(ownerBranches, key, from); }
   }
 
   // A session that starts more than BRIEF_FAN_OUT sessions, or works across more than BRIEF_FAN_OUT branches or pull
@@ -2798,7 +3150,7 @@ function joinSessions(all: { key: string; value: Session }[], openedCalls: { ses
   const link = (holders: Set<string>, reason: string) => {
     if (holders.size > PIECE_KEY_HOLDERS) return;
     let earlier: string | null = null;
-    for (const key of [...holders].sort((a, b) => byKey.get(a)!.started.localeCompare(byKey.get(b)!.started) || a.localeCompare(b))) {
+    for (const key of [...holders].sort((a, b) => cmp(byKey.get(a)!.started, byKey.get(b)!.started) || cmp(a, b))) {
       if (earlier !== null && Math.abs(ms(byKey.get(earlier)!.started) - ms(byKey.get(key)!.started)) <= PIECE_WINDOW_MS) {
         join(earlier, key);
         because(key, `${reason}, with ${earlier.slice(0, 8)}`);
@@ -2808,10 +3160,15 @@ function joinSessions(all: { key: string; value: Session }[], openedCalls: { ses
   };
   const work = new Map<string, number[]>();
   for (const [pull, holders] of [...onPull].sort((a, b) => Number(a[0]) - Number(b[0]))) {
-    for (const key of holders) work.set(key, [...(work.get(key) ?? []), Number(pull)]);
+    const number = Number(pull);
+    for (const key of holders) {
+      let list = work.get(key);
+      if (!list) work.set(key, list = []);
+      list.push(number);
+    }
     if ((named.get(pull) ?? 0) <= PIECE_KEY_HOLDERS) link(holders, `pull request #${pull}`);
   }
-  for (const [name, holders] of [...onBranch].sort((a, b) => a[0].localeCompare(b[0]))) link(holders, `branch ${name}`);
+  for (const [name, holders] of [...onBranch].sort((a, b) => cmp(a[0], b[0]))) link(holders, `branch ${name}`);
 
   return new Map(sessions.map(row => [row.key, { piece: find(row.key), startedBy: started.get(row.key) ?? null, why: why.get(row.key) ?? [], pulls: work.get(row.key) ?? [] }]));
 }
@@ -2819,7 +3176,7 @@ function joinSessions(all: { key: string; value: Session }[], openedCalls: { ses
 // ---- The connector ----------------------------------------------------------------------------------------------
 
 /** The harness an import reads, named by its URI's authority, which is also the source root it reads. */
-type Harness = 'claude' | 'codex' | 'pi';
+type Harness = 'claude' | 'codex' | 'pi' | 'antigravity';
 /** What an import reads: its project, the project's folder name in the harness's root, and the harness. An import an earlier version parsed has no harness, and is Claude Code's. */
 interface Target { project: string; slug: string; harness?: Harness }
 interface Position {
@@ -2828,12 +3185,12 @@ interface Position {
   // A transcript too large for one call: its path, and the next item to put.
   transcript?: { path: string; item: number };
 }
-interface AnalyzePosition { phase: 'acts' | 'summaries'; after?: string }
+interface AnalyzePosition { phase: 'acts' | 'summaries' | 'pieces'; after?: string }
 
 export default class Recall extends Connector {
   static parse(uri: ImportUri): ImportTarget {
-    if ((uri.authority !== 'claude' && uri.authority !== 'codex' && uri.authority !== 'pi') || uri.path.length === 0 || uri.query.length > 0 || uri.path.some(part => !part || part === '.' || part === '..'))
-      throw new InvalidImport('A recall import names the source root claude, codex or pi and a project\'s absolute path without its leading slash, ' +
+    if ((uri.authority !== 'claude' && uri.authority !== 'codex' && uri.authority !== 'pi' && uri.authority !== 'antigravity') || uri.path.length === 0 || uri.query.length > 0 || uri.path.some(part => !part || part === '.' || part === '..'))
+      throw new InvalidImport('A recall import names the source root claude, codex, pi or antigravity and a project\'s absolute path without its leading slash, ' +
         'such as recall://codex/Users/alex/src/acme-api for the project at /Users/alex/src/acme-api.');
     const harness: Harness = uri.authority;
     // A Windows project, such as recall://pi/C:/src/acme for C:\src\acme, is kept as /C:/src/acme, the form each reader puts a
@@ -3105,9 +3462,90 @@ export default class Recall extends Connector {
     return this.days;
   }
 
+  private antigravityIndex?: Map<string, AntigravityMeta>;
+  private antigravityMeta(): Map<string, AntigravityMeta> {
+    if (this.antigravityIndex) return this.antigravityIndex;
+    const map = new Map<string, AntigravityMeta>();
+    if (this.source.exists('agyhub_summaries_proto.pb')) {
+      try {
+        for (const [id, meta] of parseAntigravitySummaries(this.source.readBytes('agyhub_summaries_proto.pb'))) map.set(id, meta);
+      } catch (error) {
+        console.warn(`agyhub_summaries_proto.pb could not be read: ${String(error)}`);
+      }
+    }
+    const ensure = (id: string): AntigravityMeta => {
+      let meta = map.get(id);
+      if (!meta) map.set(id, meta = { id, title: null, workspaces: [], repo: null, branch: null, parent: null, root: null, role: null, worktree: null });
+      return meta;
+    };
+    if (this.source.exists('annotations')) {
+      for (const entry of this.entries('annotations') ?? []) {
+        if (entry.directory || !entry.name.endsWith('.pbtxt')) continue;
+        const id = entry.name.slice(0, -6);
+        if (!TRANSCRIPT.test(id)) continue;
+        const existing = map.get(id);
+        if (existing?.title) continue;
+        const body = this.textOf(`annotations/${entry.name}`);
+        const title = body ? parseAntigravityAnnotation(body) : null;
+        if (title) ensure(id).title = title;
+      }
+    }
+    for (const entry of this.entries('brain') ?? []) {
+      if (!entry.directory || !TRANSCRIPT.test(entry.name)) continue;
+      const subDir = `brain/${entry.name}/.system_generated/subagents`;
+      if (!this.source.exists(subDir)) continue;
+      for (const sub of this.entries(subDir) ?? []) {
+        if (sub.directory || !sub.name.endsWith('.json')) continue;
+        const childId = sub.name.slice(0, -5);
+        if (!TRANSCRIPT.test(childId)) continue;
+        const body = this.textOf(`${subDir}/${sub.name}`);
+        if (!body) continue;
+        try {
+          const info = JSON.parse(body) as { workspaceUris?: unknown; subagentDescriptor?: { role?: unknown } };
+          const meta = ensure(childId);
+          meta.parent ??= entry.name;
+          if (Array.isArray(info.workspaceUris)) {
+            for (const uri of info.workspaceUris) {
+              const path = typeof uri === 'string' ? antigravityFileUri(uri) : null;
+              if (path && !meta.workspaces.includes(path)) meta.workspaces.push(path);
+            }
+          }
+          if (!meta.role && typeof info.subagentDescriptor?.role === 'string') meta.role = info.subagentDescriptor.role.trim() || null;
+        } catch { /* Ignore malformed subagent descriptor. */ }
+      }
+    }
+    return this.antigravityIndex = map;
+  }
+
+  private antigravityRootOf(id: string, meta: Map<string, AntigravityMeta>): string {
+    const seen = new Set<string>();
+    let at = id;
+    while (!seen.has(at)) {
+      seen.add(at);
+      const entry = meta.get(at);
+      const next = entry?.parent ?? (entry?.root && entry.root !== at ? entry.root : null);
+      if (!next) break;
+      at = next;
+    }
+    return at;
+  }
+
+  private antigravityInProject(id: string, meta: Map<string, AntigravityMeta>): boolean {
+    const project = this.target.project;
+    const own = meta.get(id);
+    if (own?.workspaces.some(ws => within(ws, project))) return true;
+    const rootId = this.antigravityRootOf(id, meta);
+    if (rootId !== id) {
+      const rootMeta = meta.get(rootId);
+      if (rootMeta?.workspaces.some(ws => within(ws, project))) return true;
+    }
+    return false;
+  }
+
   /** The import's folders under the source root: the project's own, then each of its worktrees', in name order. */
   private folders(): string[] {
     if (this.harness === 'codex') return this.codexDays();
+    if (this.harness === 'antigravity') return this.source.exists('brain') ? ['brain'] : [];
     const slug = this.folderFold(this.target.slug);
     // pi names a project's folder `--<slug>--`, and a folder under it starts `--<slug>-`. A sibling such as acme-api-v2 starts
     // the same way, so each file's header decides whether it is the project's.
@@ -3166,6 +3604,19 @@ export default class Recall extends Connector {
     }
     // A pi folder holds one file for each session, named as its caller chose.
     if (this.harness === 'pi') return (this.entries(folder) ?? []).filter(entry => !entry.directory && entry.name.endsWith('.jsonl')).map(entry => `${folder}/${entry.name}`).sort();
+    if (this.harness === 'antigravity') {
+      const meta = this.antigravityMeta();
+      const paths: string[] = [];
+      for (const entry of this.entries(folder) ?? []) {
+        if (!entry.directory || !TRANSCRIPT.test(entry.name)) continue;
+        if (!this.antigravityInProject(entry.name, meta)) continue;
+        const full = `${folder}/${entry.name}/.system_generated/logs/transcript_full.jsonl`;
+        const compact = `${folder}/${entry.name}/.system_generated/logs/transcript.jsonl`;
+        if (this.source.exists(full)) paths.push(full);
+        else if (this.source.exists(compact)) paths.push(compact);
+      }
+      return paths.sort();
+    }
     const paths: string[] = [];
     const walk = (at: string) => {
       for (const entry of this.entries(at) ?? []) {
@@ -3190,6 +3641,7 @@ export default class Recall extends Connector {
   private readFile(path: string, folder: string, size: number, modified: string, mark: FileMark | undefined): number | null {
     if (this.harness === 'codex') return this.readCodexFile(path, folder, size, modified, mark);
     if (this.harness === 'pi') return this.readPiFile(path, folder, size, modified, mark);
+    if (this.harness === 'antigravity') return this.readAntigravityFile(path, folder, size, modified, mark);
     // <folder>/<session>.jsonl, or <folder>/<session>/subagents/[workflows/<workflow>/]agent-<id>.jsonl
     const steps = path.split('/');
     const sessionId = steps[1].replace(/\.jsonl$/, '');
@@ -3213,6 +3665,21 @@ export default class Recall extends Connector {
     const worktree = this.folderFold(folder).startsWith(`${this.folderFold(this.target.slug)}--claude-worktrees-`) ? folder.slice(this.target.slug.length + '--claude-worktrees-'.length) : null;
     return this.readInto(path, transcript, size, modified, mark, done,
       (keepItem, stop) => readTranscript(text, transcript, sessionId, agent ? sessionId : null, folder, worktree, this.target.project, keepItem, stop));
+  }
+
+  private readAntigravityFile(path: string, folder: string, size: number, modified: string, mark?: FileMark): number | null {
+    const id = path.split('/')[1] ?? '';
+    if (!TRANSCRIPT.test(id)) return null;
+    const allMeta = this.antigravityMeta();
+    const meta = allMeta.get(id) ?? null;
+    const rootId = this.antigravityRootOf(id, allMeta);
+    const parent = rootId !== id && allMeta.get(rootId)?.workspaces.some(ws => within(ws, this.target.project)) ? rootId : null;
+    const transcript = parent ? `${parent}/agent-${id}` : id;
+    const done: FileMark = { size, modified, transcript, read: READ_FORM, at: this.clock.now() };
+    const text = this.textOf(path);
+    if (text === null) return null;
+    const facts: SessionFacts = { id: parent ?? id, transcript, parent, folder, worktree: meta?.worktree ?? null, project: this.target.project };
+    return this.readInto(path, transcript, size, modified, mark, done, (keep, stop) => readAntigravity(text, meta, facts, keep, stop));
   }
 
   /** Codex files are partitioned by date, never by repository. Read only their header until cwd matches. */
@@ -3637,6 +4104,7 @@ export default class Recall extends Connector {
 
   async analyze(changes: Changes, cursor?: string): Promise<AnalyzeResult | void> {
     const at: AnalyzePosition = cursor ? JSON.parse(cursor) : { phase: 'acts' };
+    const startedInPieces = at.phase === 'pieces';
     if (at.phase === 'acts') {
       for (;;) {
         if (this.decided + ANALYZE_PAGE > CALL_DECISIONS) return { cursor: JSON.stringify(at) };
@@ -3655,29 +4123,49 @@ export default class Recall extends Connector {
       at.phase = 'summaries';
       at.after = '';
     }
-    const now = ms(this.clock.now());
-    for (;;) {
-      const rows = this.db.query("SELECT key, value::VARCHAR AS value FROM kv WHERE collection = 'sessions' AND key > $1 ORDER BY key LIMIT $2", [at.after ?? '', ANALYZE_PAGE])
-        .map(row => ({ key: String(row.key), value: JSON.parse(String(row.value)) as Session }));
-      const kept = this.db.getMany<Summary>('summaries', rows.map(row => row.key));
-      for (const row of rows) {
-        if (this.signal.aborted) return { cursor: JSON.stringify(at) };
-        const session = row.value;
-        // A label copied into a headline comes off at once, whether or not the model can write the summary again yet.
-        const held = kept[row.key];
-        if (held && plainHeadline(held.headline) !== held.headline) this.db.put<Summary>('summaries', row.key, { ...held, headline: plainHeadline(held.headline) });
-        // With expired detail, a request can look like an outcome. Leave any existing summary in place.
-        if (!session.parent && !session.trimmed && now - ms(session.ended) >= QUIET_MS && held?.basis !== basisOf(session)) {
-          // The next call resumes after the last session this one finished.
-          if (this.completed >= CALL_COMPLETIONS || this.decided >= CALL_DECISIONS) return { cursor: JSON.stringify(at) };
-          const summary = this.summarize(row.key, session);
-          if (summary) this.db.put<Summary>('summaries', row.key, summary);
+    if (at.phase === 'summaries') {
+      const now = ms(this.clock.now());
+      for (;;) {
+        const rows = this.db.query(
+          "SELECT key, value->>'parent' AS parent, (value->>'trimmed') IS NOT NULL AS trimmed, value->>'ended' AS ended, value->>'reports' AS reports " +
+          "FROM kv WHERE collection = 'sessions' AND key > $1 ORDER BY key LIMIT $2",
+          [at.after ?? '', SUMMARY_SCAN_PAGE],
+        );
+        const kept = new Map<string, { basis: string | null; headline: string }>();
+        if (rows.length) {
+          for (const row of this.db.query(
+            "SELECT key, value->>'basis' AS basis, value->>'headline' AS headline FROM kv WHERE collection = 'summaries' AND key >= $1 AND key <= $2",
+            [String(rows[0].key), String(rows[rows.length - 1].key)],
+          )) kept.set(String(row.key), { basis: row.basis ? String(row.basis) : null, headline: row.headline ? String(row.headline) : '' });
         }
-        at.after = row.key;
+        for (const row of rows) {
+          if (this.signal.aborted) return { cursor: JSON.stringify(at) };
+          const key = String(row.key);
+          // A label copied into a headline comes off at once, whether or not the model can write the summary again yet.
+          const held = kept.get(key);
+          if (held && plainHeadline(held.headline) !== held.headline) {
+            const full = this.db.get<Summary>('summaries', key);
+            if (full) this.db.put<Summary>('summaries', key, { ...full, headline: plainHeadline(full.headline) });
+          }
+          const ended = String(row.ended);
+          const basis = `${SUMMARY_FORM}/${ended}${row.reports ? String(row.reports) : ''}`;
+          // With expired detail, a request can look like an outcome. Leave any existing summary in place.
+          if (!row.parent && !row.trimmed && now - ms(ended) >= QUIET_MS && held?.basis !== basis) {
+            // The next call resumes after the last session this one finished.
+            if (this.completed >= CALL_COMPLETIONS || this.decided >= CALL_DECISIONS) return { cursor: JSON.stringify(at) };
+            const session = this.db.get<Session>('sessions', key);
+            const summary = session ? this.summarize(key, session) : null;
+            if (summary) this.db.put<Summary>('summaries', key, summary);
+          }
+          at.after = key;
+        }
+        if (rows.length < SUMMARY_SCAN_PAGE) break;
       }
-      if (rows.length < ANALYZE_PAGE) break;
+      at.phase = 'pieces';
+      delete at.after;
     }
-    this.joinPieces();
+    if (!startedInPieces && (this.signal.aborted || !this.joinPieces(true))) return { cursor: JSON.stringify(at) };
+    if (startedInPieces) this.joinPieces(false);
   }
 
   // The model requests this call has made, which bound how much one analyze call asks. The first request the model
@@ -3872,22 +4360,82 @@ export default class Recall extends Connector {
     return { basis: basisOf(session), headline: head(headline, 200), lines: tagged, ...(situations.length ? { situations } : {}) };
   }
 
-  /** Keeps each session's place in the work. */
-  private joinPieces(): void {
-    const all = this.rowsBetween<Session>('sessions', '', null);
+  /** Keeps each session's place in the work. Returns false if interruptible and the stop signal fires before writing. */
+  private joinPieces(interruptible: boolean): boolean {
+    const parse = <T>(raw: unknown, fallback: T): T => raw == null ? fallback : JSON.parse(String(raw)) as T;
+    const all: { key: string; value: PieceSession }[] = [];
+    const opened: { session: string; transcript: string; call: Pick<Call, 'pulls' | 'head'> }[] = [];
+    const legacyOpened = new Set<string>();
+    for (let after = ''; ;) {
+      if (interruptible && this.signal.aborted) return false;
+      const rows = this.db.query(
+        "SELECT key, value->>'started' AS started, value->>'firstTyped' AS firstTyped, (value->>'trimmed') IS NOT NULL AS trimmed, " +
+        "(value->'briefsSent')::VARCHAR AS briefsSent, (value->'briefsSentAt')::VARCHAR AS briefsSentAt, " +
+        "(value->'sideTasks')::VARCHAR AS sideTasks, (value->'sideTasksAt')::VARCHAR AS sideTasksAt, " +
+        "(value->'branches')::VARCHAR AS branches, (value->'pushed')::VARCHAR AS pushed, (value->'pulls')::VARCHAR AS pulls, " +
+        "(value->'namedRepos')::VARCHAR AS namedRepos, (value->'pullRepos')::VARCHAR AS pullRepos, (value->'opened')::VARCHAR AS opened " +
+        "FROM kv WHERE collection = 'sessions' AND key > $1 ORDER BY key LIMIT $2",
+        [after, SUMMARY_SCAN_PAGE],
+      );
+      for (const row of rows) {
+        const key = String(row.key);
+        const sessionOpened = row.opened == null ? undefined : JSON.parse(String(row.opened)) as Opened[];
+        const value: PieceSession = {
+          started: String(row.started),
+          firstTyped: row.firstTyped == null ? null : String(row.firstTyped),
+          briefsSent: parse<string[]>(row.briefsSent, []),
+          ...(row.briefsSentAt != null ? { briefsSentAt: parse<string[]>(row.briefsSentAt, []) } : {}),
+          ...(row.sideTasks != null ? { sideTasks: parse<string[]>(row.sideTasks, []) } : {}),
+          ...(row.sideTasksAt != null ? { sideTasksAt: parse<string[]>(row.sideTasksAt, []) } : {}),
+          branches: parse<string[]>(row.branches, []),
+          ...(row.pushed != null ? { pushed: parse<string[]>(row.pushed, []) } : {}),
+          pulls: parse<number[]>(row.pulls, []),
+          ...(row.namedRepos != null ? { namedRepos: parse<Record<string, string>>(row.namedRepos, {}) } : {}),
+          ...(row.pullRepos != null ? { pullRepos: parse<Record<string, (string | null)[]>>(row.pullRepos, {}) } : {}),
+          ...(sessionOpened !== undefined ? { opened: sessionOpened } : {}),
+          ...(row.trimmed ? { trimmed: true as const } : {}),
+        };
+        all.push({ key, value });
+        if (sessionOpened !== undefined) {
+          const owner = key.split('/')[0];
+          for (const each of sessionOpened) opened.push({ session: owner, transcript: each.transcript, call: { pulls: each.pulls, head: each.head } });
+        } else if (!row.trimmed) {
+          legacyOpened.add(key);
+        }
+      }
+      if (rows.length < SUMMARY_SCAN_PAGE) break;
+      after = String(rows[rows.length - 1].key);
+    }
+    if (interruptible && this.signal.aborted) return false;
     const repo = this.repository();
-    // A session's own record says what it opened, and an older row's calls say so until they expire.
-    const opened = this.rowsBetween<Call>('calls', '', null, "(value->>'prAction') = 'opened' OR (value->>'prActions') LIKE '%\"opened\"%'")
-      .flatMap(row => {
-        const openedPulls = row.value.prActions ? row.value.prActions.filter(entry => entry.action === 'opened' && actionVisible(entry, repo)).map(entry => entry.pull)
-          : row.value.prAction === 'opened' ? row.value.pulls : [];
-        return openedPulls.length ? [{ session: row.key.split('/')[0], transcript: row.key.slice(0, row.key.lastIndexOf('/')), call: { pulls: openedPulls, head: row.value.head } }] : [];
-      });
-    for (const row of all) for (const each of row.value.opened ?? []) if (row.value.trimmed) opened.push({ session: row.key.split('/')[0], transcript: each.transcript, call: { pulls: each.pulls, head: each.head } });
+    // Every current session carries its own opened pull requests; only scan calls when an older session row lacks them.
+    if (legacyOpened.size > 0) {
+      for (let after = ''; ;) {
+        if (interruptible && this.signal.aborted) return false;
+        const rows = this.db.query(
+          "SELECT key, value->>'prAction' AS prAction, (value->'prActions')::VARCHAR AS prActions, (value->'pulls')::VARCHAR AS pulls, value->>'head' AS head " +
+          "FROM kv WHERE collection = 'calls' AND key > $1 AND ((value->>'prAction') = 'opened' OR (value->>'prActions') LIKE '%\"opened\"%') ORDER BY key LIMIT $2",
+          [after, LEGACY_OPENED_PAGE],
+        );
+        for (const row of rows) {
+          const key = String(row.key);
+          const transcript = key.slice(0, key.lastIndexOf('/'));
+          if (!legacyOpened.has(transcript)) continue;
+          const prActions = row.prActions == null ? undefined : JSON.parse(String(row.prActions)) as PrAction[];
+          const openedPulls = prActions ? prActions.filter(entry => entry.action === 'opened' && actionVisible(entry, repo)).map(entry => entry.pull)
+            : row.prAction === 'opened' ? parse<number[]>(row.pulls, []) : [];
+          if (openedPulls.length) opened.push({ session: key.split('/')[0], transcript, call: { pulls: openedPulls, head: row.head == null ? null : String(row.head) } });
+        }
+        if (rows.length < LEGACY_OPENED_PAGE) break;
+        after = String(rows[rows.length - 1].key);
+      }
+    }
+    if (interruptible && this.signal.aborted) return false;
     const joined = joinSessions(all, opened, repo);
     const kept = this.db.getMany<Piece>('pieces', [...joined.keys()]);
     for (const [key, value] of joined) if (JSON.stringify(kept[key] ?? null) !== JSON.stringify(value)) this.db.put('pieces', key, value);
     for (const key of Object.keys(kept)) if (!joined.has(key)) this.db.remove('pieces', key);
+    return true;
   }
 
   // ---- render ---------------------------------------------------------------------------------------------------
@@ -3934,6 +4482,14 @@ export default class Recall extends Connector {
     const { after, through } = changes.keys ?? {};
     const place = `${session}/p0001/000000`;
     const above = (bound: { collection: string; key: string }) => bound.collection < 'content' || (bound.collection === 'content' && bound.key < place);
+    return (!after || above(after)) && (!through || !above(through));
+  }
+
+  /** Whether this slice owns an attachments lookup: spreads lookups across attachment slices by key hash. */
+  private takesAttachmentFile(changes: Changes, file: string): boolean {
+    const { after, through } = changes.keys ?? {};
+    const place = `${sha256(file)}/0000`;
+    const above = (bound: { collection: string; key: string }) => bound.collection < 'attachments' || (bound.collection === 'attachments' && bound.key < place);
     return (!after || above(after)) && (!through || !above(through));
   }
 
@@ -4031,23 +4587,33 @@ export default class Recall extends Connector {
       } catch (error) { this.files.fail(path, String(error)); }
     };
     if (changes.full) {
-      // A slice lists the lookups among its own keys, so each is written by one slice, and a slice that lists none asks nothing.
+      // Every attachment-files row sits together in one slice, so each slice takes lookups by where their hash sits in attachments.
+      if (!this.bounds(changes, 'attachments')) return;
       const files = new Map<string, AttachmentFile>();
-      let next: string | undefined;
-      do {
-        const page = this.db.list<AttachmentFile>('attachment-files', { after: next });
-        for (const row of page.rows) if (row.value.sealed) files.set(row.key, row.value);
-        next = page.next;
-      } while (next);
+      for (let after = ''; ;) {
+        const page = this.db.query(
+          "SELECT key, value::VARCHAR AS value FROM kv WHERE collection = 'attachment-files' AND coalesce((value->>'sealed')::BOOLEAN, false) AND key > $1 ORDER BY key LIMIT 2000", [after]);
+        for (const row of page) {
+          const key = String(row.key), file = JSON.parse(String(row.value)) as AttachmentFile;
+          if (this.takesAttachmentFile(changes, key)) files.set(key, file);
+        }
+        if (page.length < 2000) break;
+        after = String(page[page.length - 1].key);
+      }
       if (!files.size) return;
-      // A row names its lookup in its value, which no key order follows, so asking for one lookup's rows reads the whole
-      // collection. One pass in lookup order reads it once for each page of rows, where a pass for each lookup read it
-      // once for each lookup, and that was most of a full render's time.
+      // A row names its lookup in its value, which no key order follows. Filtering to this slice's lookups keeps each slice
+      // to a few bounded scans instead of scanning the whole collection 35 times in a single slice.
+      const owned = changes.keys ? [...files.keys()] : null;
       let open = '', keys: string[] = [];
       const close = () => { const file = files.get(open); if (file) { emit(open, file, keys); files.delete(open); } keys = []; };
       for (let at: [string, number, string] = ['', -1, '']; ;) {
-        const rows = this.db.query(
-          "SELECT key, value->>'file' AS file, (value->>'order')::BIGINT AS place FROM kv WHERE collection = 'attachments' AND (value->>'file', (value->>'order')::BIGINT, key) > ($1, $2::BIGINT, $3) ORDER BY file, place, key LIMIT 10000", at);
+        const rows = owned
+          ? this.db.query(
+              "SELECT key, value->>'file' AS file, (value->>'order')::BIGINT AS place FROM kv WHERE collection = 'attachments' AND (value->>'file') IN (SELECT unnest($4::JSON::VARCHAR[])) AND (value->>'file', (value->>'order')::BIGINT, key) > ($1, $2::BIGINT, $3) ORDER BY file, place, key LIMIT 10000",
+              [...at, owned])
+          : this.db.query(
+              "SELECT key, value->>'file' AS file, (value->>'order')::BIGINT AS place FROM kv WHERE collection = 'attachments' AND (value->>'file', (value->>'order')::BIGINT, key) > ($1, $2::BIGINT, $3) ORDER BY file, place, key LIMIT 10000",
+              at);
         for (const row of rows) {
           if (String(row.file) !== open) { close(); open = String(row.file); }
           if (files.has(open)) keys.push(String(row.key));
@@ -4118,8 +4684,8 @@ export default class Recall extends Connector {
     // A pi id may be chosen, and a UUID pi makes starts with the time, so a pi session's file holds its whole key. A `.` in it is
     // written `~`, so that only recall's own endings start with one.
     if (this.harness === 'pi') return `sessions/${day.slice(0, 7)}/${day}-${session.transcript.replace(/\./g, '~')}.rqlobject`;
-    // Codex UUIDs start with the time. Siblings regularly share all eight leading characters.
-    if (this.harness === 'codex') return `sessions/${day.slice(0, 7)}/${day}-${session.transcript.split('/agent-').at(-1)}.rqlobject`;
+    // Codex and Antigravity sessions use their full UUIDs in file names.
+    if (this.harness === 'codex' || this.harness === 'antigravity') return `sessions/${day.slice(0, 7)}/${day}-${session.transcript.split('/agent-').at(-1)}.rqlobject`;
     const sid8 = session.id.slice(0, 8);
     const agent = session.parent ? /\/agent-(.+)$/.exec(session.transcript)?.[1] : null;
     return `sessions/${day.slice(0, 7)}/${day}-${sid8}${agent ? `.agent-${agent.slice(0, 8)}` : ''}.rqlobject`;
@@ -4603,7 +5169,7 @@ export default class Recall extends Connector {
     const summarized = count("SELECT count(*) AS n FROM kv WHERE collection = 'summaries' AND key NOT LIKE '%/agent-%'");
     const range = this.db.query("SELECT min(value->>'started') AS first, max(value->>'ended') AS last FROM kv WHERE collection = 'sessions'")[0] ?? {};
     const project = this.target.project;
-    const harness = this.harness === 'codex' ? 'Codex' : this.harness === 'pi' ? 'pi' : 'Claude Code';
+    const harness = this.harness === 'codex' ? 'Codex' : this.harness === 'pi' ? 'pi' : this.harness === 'antigravity' ? 'Antigravity' : 'Claude Code';
     const skipped = count("SELECT count(*) AS n FROM kv WHERE collection = 'files' AND (value->>'skipped') IS NOT NULL");
     const description = `What recall of ${project} holds: ${sessions} sessions and ${subagents} subagent transcripts.`;
     const root = this.import!.root;
@@ -4617,8 +5183,10 @@ export default class Recall extends Connector {
       '## What recall keeps\n\n' +
       (this.harness === 'codex'
         ? 'Recall keeps raw Codex messages and tool results for 90 days. An assignment to a child thread is a brief. Approval reviews, repeated UI events, setup instructions and encrypted model state are omitted. Use the full thread URI because UUID prefixes can be shared. '
-        : 'Recall keeps the raw transcript for 90 days. ' +
-          'That is every message, thinking text, tool input, tool output, attachment and image, in order. Only API request lines, thinking signatures and exact repeats of a state line are left out. ') +
+        : this.harness === 'antigravity'
+          ? 'Recall keeps raw Antigravity messages, thinking text, tool inputs, tool results, checkpoints and media references for 90 days. A parent assignment to a subagent is a brief. System hooks and non-user notifications are omitted from person turns. '
+          : 'Recall keeps the raw transcript for 90 days. ' +
+            'That is every message, thinking text, tool input, tool output, attachment and image, in order. Only API request lines, thinking signatures and exact repeats of a state line are left out. ') +
       'Full content is in Parquet files under `lookups/`, and each row of the session, turn and call views says in `content` whether its content is `published`, `pending`, `expired` or `gone`. ' +
       'Text is kept as the transcript held it, so anything a session typed or printed, a credential included, is in the import. ' +
       'A session read by an earlier version stays as it was kept, with credential-shaped values masked, until its transcript is read again.\n\n' +

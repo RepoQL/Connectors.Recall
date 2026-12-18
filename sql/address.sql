@@ -5,4 +5,5 @@ FROM Files f
 WHERE f.uri GLOB split_part(recall_lookup_glob(address), ';', 1)
    OR f.uri GLOB split_part(recall_lookup_glob(address), ';', 2)
    OR f.uri GLOB split_part(recall_lookup_glob(address), ';', 3)
+   OR f.uri GLOB split_part(recall_lookup_glob(address), ';', 4)
 ORDER BY f.uri

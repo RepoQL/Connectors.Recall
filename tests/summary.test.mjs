@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConnector } from './load.mjs';
 
 const {
+  default: Recall,
   selectEvidence, evidenceLine, exchangePairs, situationsOf, SUMMARY_CHARS,
   createdPullUrl, pullStep, pullVerb, pullConfirmedInOutput, pullActionOf, observed,
   stepsOf, failureLine, errorExcerpt, signatureOf, reportDigest, renderPassageMarkdown, joinSessions, BRIEF_FAN_OUT,
@@ -362,4 +363,153 @@ test('joinSessions stops coordinator hubs from merging unrelated brief children 
 test('report digests skip fenced comments and start with a real heading', () => {
   const text = 'Run this locally:\n\n```sh\n# Use offline mode\nmake offline\n```\n\n## Real result\n\nIt works.';
   assert.match(reportDigest(text), /^## Real result/);
+});
+
+test('analyze checkpoints into pieces on stop signal and skips calls scan when sessions carry opened', async () => {
+  const queries = [];
+  const puts = new Map();
+  let aborted = false;
+  const sessionRow = {
+    key: 'sess0001',
+    parent: null,
+    trimmed: false,
+    ended: '2026-11-01T00:00:00.000Z',
+    reports: null,
+    started: '2026-11-01T00:00:00.000Z',
+    firstTyped: null,
+    briefsSent: '[]',
+    briefsSentAt: '[]',
+    sideTasks: null,
+    sideTasksAt: null,
+    branches: '["feat/a"]',
+    pushed: '[]',
+    pulls: '[42]',
+    namedRepos: null,
+    pullRepos: '{"42":[null]}',
+    opened: JSON.stringify([{ transcript: 'sess0001', pulls: [42], head: 'feat/a' }]),
+  };
+  const makeInstance = () => {
+    const r = new Recall();
+    r.clock = { now: () => '2026-11-02T00:00:00.000Z' };
+    r.signal = { get aborted() { return aborted; } };
+    r.db = {
+      changes: () => ({ changed: [], removed: [], next: null }),
+      get: () => null,
+      getMany: () => ({}),
+      put: (col, key, val) => puts.set(`${col}:${key}`, val),
+      remove: () => {},
+      query: (sql) => {
+        queries.push(sql);
+        if (sql.includes("collection = 'sessions'") && sql.includes("value->>'repo'")) return [{ repo: 'acme/api', n: 1 }];
+        if (sql.includes("collection = 'sessions'") && sql.includes("value->>'opened'")) return [sessionRow];
+        if (sql.includes("collection = 'sessions'")) return [sessionRow];
+        if (sql.includes("collection = 'summaries'")) return [{ key: 'sess0001', basis: '4/2026-11-01T00:00:00.000Z', headline: 'Done' }];
+        if (sql.includes("collection = 'calls'")) throw new Error('Should not scan calls when all sessions carry opened');
+        return [];
+      },
+    };
+    return r;
+  };
+
+  // Abort once summaries finishes and pieces starts: returns pieces cursor without re-running summaries.
+  const first = makeInstance();
+  const origQuery = first.db.query;
+  first.db.query = (sql) => {
+    const res = origQuery(sql);
+    if (sql.includes("value->'opened'")) aborted = true;
+    return res;
+  };
+  const paused = await first.analyze({ full: false, since: 0, until: 1 });
+  assert.deepEqual(JSON.parse(paused.cursor), { phase: 'pieces' });
+  assert.equal(puts.size, 0);
+
+  // Resume directly in pieces phase: never re-scans turns/summaries, never scans calls, writes pieces.
+  aborted = false;
+  queries.length = 0;
+  const second = makeInstance();
+  const done = await second.analyze({ full: false, since: 0, until: 1 }, paused.cursor);
+  assert.equal(done, undefined);
+  assert.equal(queries.some(sql => sql.includes("collection = 'calls'")), false);
+  assert.equal(queries.some(sql => sql.includes("collection = 'summaries'")), false);
+  assert.deepEqual(puts.get('pieces:sess0001'), { piece: 'sess0001', startedBy: null, why: [], pulls: [42] });
+});
+
+test('writeAttachments spreads sealed lookups across attachment slices and filters each slice to owned files', () => {
+  const attFiles = Array.from({ length: 24 }, (_, i) => ({
+    key: `2026-12/${String(i + 1).padStart(4, '0')}`,
+    value: { sealed: i < 22, rows: i === 21 ? 0 : 1, bytes: i === 21 ? 0 : 64, last: '2026-12-18T00:00:00.000Z' },
+  }));
+  const attRows = new Map();
+  for (let i = 0; i < 21; i++) {
+    const file = attFiles[i].key;
+    const body = `${String(i).padStart(64, 'a')}/0000`;
+    attRows.set(body, { file, order: 0, slice: 0, chars: 4, text: `row${i}` });
+  }
+  const makeInstance = (written, queries) => {
+    const r = new Recall();
+    r.files = {
+      writeParquet: (path, _cols, items) => written.push({ path, items }),
+      fail: (path, err) => { throw new Error(`unexpected fail on ${path}: ${err}`); },
+    };
+    r.db = {
+      getMany: (_col, keys) => Object.fromEntries(keys.filter(k => attRows.has(k)).map(k => [k, attRows.get(k)])),
+      query: (sql, params = []) => {
+        queries.push({ sql, params });
+        if (sql.includes("collection = 'attachment-files'")) {
+          const after = params[0] ?? '';
+          return attFiles.filter(f => f.value.sealed && f.key > after).map(f => ({ key: f.key, value: JSON.stringify(f.value) }));
+        }
+        if (sql.includes("collection = 'attachments'")) {
+          const [f0, p0, k0, owned] = params;
+          const allow = owned ? new Set(owned) : null;
+          return [...attRows.entries()]
+            .filter(([, v]) => !allow || allow.has(v.file))
+            .map(([key, v]) => ({ key, file: v.file, place: v.order }))
+            .filter(row => row.file > f0 || (row.file === f0 && (row.place > p0 || (row.place === p0 && row.key > k0))))
+            .sort((a, b) => a.file.localeCompare(b.file) || a.place - b.place || a.key.localeCompare(b.key));
+        }
+        return [];
+      },
+    };
+    return r;
+  };
+
+  // Partition kv across 6 slices: acts -> attachments(0..4..8..c..f) -> calls -> content.
+  const bounds = [
+    { after: undefined, through: { collection: 'attachments', key: '4000' } },
+    { after: { collection: 'attachments', key: '4000' }, through: { collection: 'attachments', key: '8000' } },
+    { after: { collection: 'attachments', key: '8000' }, through: { collection: 'attachments', key: 'c000' } },
+    { after: { collection: 'attachments', key: 'c000' }, through: { collection: 'calls', key: '0000' } },
+    { after: { collection: 'calls', key: '0000' }, through: { collection: 'content', key: 'ffff' } },
+    { after: { collection: 'content', key: 'ffff' }, through: undefined },
+  ];
+  const seen = new Map();
+  const perSliceCounts = [];
+  for (const keys of bounds) {
+    const written = [], queries = [];
+    makeInstance(written, queries).writeAttachments({ full: true, since: 0, until: 1, keys });
+    perSliceCounts.push({ written: written.length, queries: queries.length });
+    for (const item of written) {
+      assert.equal(seen.has(item.path), false, `duplicate parquet across slices: ${item.path}`);
+      seen.set(item.path, item.items);
+    }
+    if (written.length > 0) {
+      const attQuery = queries.find(q => q.sql.includes("collection = 'attachments'"));
+      assert.ok(attQuery && attQuery.sql.includes('SELECT unnest($4::JSON::VARCHAR[])'));
+      assert.equal(attQuery.params[3].length, written.length);
+    }
+  }
+  // Every sealed file (including the empty 22nd sealed file) emitted exactly once; unsealed files skipped.
+  assert.equal(seen.size, 22);
+  assert.equal(seen.get('lookups/attachments/2026-12/0022.parquet').length, 0);
+  // Slices past attachments do zero queries; work spreads across more than one attachment slice.
+  assert.equal(perSliceCounts[4].queries, 0);
+  assert.equal(perSliceCounts[5].queries, 0);
+  assert.ok(perSliceCounts.slice(0, 4).filter(s => s.written > 0).length >= 3);
+
+  // Unsplit full render emits all 22 sealed files without an unnest filter.
+  const allWritten = [], allQueries = [];
+  makeInstance(allWritten, allQueries).writeAttachments({ full: true, since: 0, until: 1 });
+  assert.equal(allWritten.length, 22);
+  assert.equal(allQueries.some(q => q.sql.includes('unnest')), false);
 });

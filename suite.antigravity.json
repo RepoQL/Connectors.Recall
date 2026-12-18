@@ -1,0 +1,303 @@
+{
+  "import": "recall://antigravity/Users/alex/src/acme-api",
+  "generations": [
+    {
+      "name": "Antigravity reads one project, subagent worktrees, MCP calls, background tasks and compactions",
+      "clock": "2026-11-05T14:00:00Z",
+      "source": {
+        "antigravity": "fixtures/antigravity-first"
+      },
+      "pass": "full",
+      "expect": {
+        "paths": {
+          "sessions/2026-11/2026-11-05-a1000001-1111-4222-8333-944455556666.rqlobject": {
+            "contains": [
+              "\"harness\":\"antigravity\""
+            ]
+          },
+          "sessions/2026-11/2026-11-05-a1000002-1111-4222-8333-944455556666.rqlobject": {
+            "contains": [
+              "\"kind\":\"subagent\""
+            ]
+          },
+          "sessions/2026-11/2026-11-05-a1000003-1111-4222-8333-944455556666.rqlobject": {
+            "absent": true
+          },
+          "sessions/2026-11/2026-11-05-a1000004-1111-4222-8333-944455556666.rqlobject": {
+            "absent": true
+          },
+          "passages/a1000001-1111-4222-8333-944455556666/pt0002.md": {
+            "contains": [
+              "Yes. We can format the integer when we print the invoice."
+            ]
+          },
+          "passages/a1000001-1111-4222-8333-944455556666/pk0001.md": {
+            "contains": [
+              "Keep OriginalNumber because 0017 and 17 are distinct orders."
+            ]
+          },
+          "passages/a1000001-1111-4222-8333-944455556666/agent-a1000002-1111-4222-8333-944455556666/pt0002.md": {
+            "contains": [
+              "Verified src/Order.cs keeps both Number and OriginalNumber."
+            ]
+          },
+          "lookups/sessions/2026-11/2026-11-05-a1000001-1111-4222-8333-944455556666.p0001.parquet": {
+            "exists": true
+          },
+          "lookups/sessions/2026-11/2026-11-05-a1000002-1111-4222-8333-944455556666.p0001.parquet": {
+            "exists": true
+          }
+        },
+        "views": {
+          "recall_sessions": {
+            "rows": 1,
+            "contains": [
+              {
+                "session_id": "a1000001-1111-4222-8333-944455556666",
+                "harness": "antigravity",
+                "turns": 4,
+                "calls": 6,
+                "compactions": 1,
+                "input_tokens": 320,
+                "cache_read_tokens": 690,
+                "output_tokens": 160,
+                "models": [
+                  "gemini-4-neon-high"
+                ]
+              }
+            ]
+          },
+          "recall_turns": {
+            "rows": 6,
+            "contains": [
+              {
+                "harness": "antigravity",
+                "speaker": "person",
+                "kind": "typed",
+                "text": "Can we drop the original order number? We already store it as an integer.",
+                "paths": [
+                  "src/Order.cs",
+                  "src/Invoice.cs"
+                ]
+              },
+              {
+                "harness": "antigravity",
+                "speaker": "person",
+                "kind": "typed",
+                "text": "The warehouse sent both 0017 and 17 yesterday. They are different orders."
+              },
+              {
+                "harness": "antigravity",
+                "speaker": "person",
+                "kind": "brief",
+                "text": "Verify src/Order.cs keeps both order fields.",
+                "paths": [
+                  "src/Order.cs"
+                ]
+              }
+            ]
+          },
+          "recall_calls": {
+            "rows": 7,
+            "contains": [
+              {
+                "harness": "antigravity",
+                "tool": "read_file",
+                "family": "read",
+                "outcome": "answer"
+              },
+              {
+                "harness": "antigravity",
+                "server": "repoql_repoql",
+                "tool": "read",
+                "outcome": "answer"
+              },
+              {
+                "harness": "antigravity",
+                "tool": "run_command",
+                "family": "shell",
+                "input": "dotnet test",
+                "outcome": "error",
+                "printed": "failed"
+              },
+              {
+                "harness": "antigravity",
+                "tool": "run_command",
+                "family": "shell",
+                "input": "dotnet test",
+                "outcome": "answer",
+                "printed": "passed"
+              },
+              {
+                "harness": "antigravity",
+                "tool": "run_command",
+                "family": "shell",
+                "input": "git push",
+                "outcome": "rejected"
+              }
+            ]
+          },
+          "recall_address('a1000001-1111-4222-8333-944455556666')": {
+            "rows": 1
+          },
+          "recall_address('recall://antigravity/Users/alex/src/acme-api/sessions/2026-11/2026-11-05-a1000001-1111-4222-8333-944455556666.rqlobject#symbol=t0002')": {
+            "rows": 1,
+            "contains": [
+              {
+                "file": "recall://antigravity/Users/alex/src/acme-api/lookups/sessions/2026-11/2026-11-05-a1000001-1111-4222-8333-944455556666.p0001.parquet",
+                "key": "t0002"
+              }
+            ]
+          },
+          "recall_address('a1000001-1111-4222-8333-944455556666/agent-a1000002-1111-4222-8333-944455556666')": {
+            "rows": 1
+          },
+          "recall_address('recall://antigravity/Users/alex/src/acme-api/sessions/2026-11/2026-11-05-a1000002-1111-4222-8333-944455556666.rqlobject#symbol=t0002')": {
+            "rows": 1,
+            "contains": [
+              {
+                "file": "recall://antigravity/Users/alex/src/acme-api/lookups/sessions/2026-11/2026-11-05-a1000002-1111-4222-8333-944455556666.p0001.parquet",
+                "key": "t0002"
+              }
+            ]
+          },
+          "recall_address('a1000001')": {
+            "rows": 1
+          },
+          "recall_work('src/Order.cs')": {
+            "contains": [
+              {
+                "session_id": "a1000001-1111-4222-8333-944455556666"
+              }
+            ]
+          },
+          "recall_experience('', '[src/Order.cs]')": {
+            "contains": [
+              {
+                "text": "Can we drop the original order number? We already store it as an integer.",
+                "shared_paths": [
+                  "src/Order.cs"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "Antigravity incremental append preserves earlier turns and adds new exchanges",
+      "clock": "2026-11-05T15:30:00Z",
+      "source": {
+        "antigravity": "fixtures/antigravity-second"
+      },
+      "pass": "incremental",
+      "expect": {
+        "views": {
+          "recall_sessions": {
+            "rows": 1,
+            "contains": [
+              {
+                "session_id": "a1000001-1111-4222-8333-944455556666",
+                "turns": 6
+              }
+            ]
+          },
+          "recall_turns": {
+            "rows": 8,
+            "contains": [
+              {
+                "turn": "t0005",
+                "speaker": "person",
+                "text": "Also document the leading-zero invariant in Order.cs."
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "Antigravity retains both sides and project file hints after 90-day call and lookup expiry",
+      "clock": "2027-02-10T00:00:00Z",
+      "source": {
+        "antigravity": "fixtures/antigravity-second"
+      },
+      "pass": "full",
+      "expect": {
+        "paths": {
+          "lookups/sessions/2026-11/2026-11-05-a1000001-1111-4222-8333-944455556666.p0001.parquet": {
+            "absent": true
+          },
+          "passages/a1000001-1111-4222-8333-944455556666/pt0002.md": {
+            "exists": true
+          }
+        },
+        "views": {
+          "recall_calls": {
+            "rows": 0
+          },
+          "recall_turns": {
+            "rows": 8
+          },
+          "recall_experience('', '[src/Order.cs]')": {
+            "contains": [
+              {
+                "text": "Can we drop the original order number? We already store it as an integer.",
+                "shared_paths": [
+                  "src/Order.cs"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "answers": [
+    {
+      "decide": {
+        "state": {
+          "message": "Can we drop the original order number? We already store it as an integer."
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    },
+    {
+      "decide": {
+        "state": {
+          "message": "Also document the leading-zero invariant in Order.cs."
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    }
+  ]
+}

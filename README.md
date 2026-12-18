@@ -4,7 +4,7 @@
 
 You open `Order.cs`. It stores the order number twice, as an integer and as the original string. Deleting one looks easy. Someone else had the same idea last winter. What made them reconsider?
 
-Recall makes both sides of your **Claude Code, Codex and pi** conversations searchable in [RepoQL](https://github.com/RepoQL/RepoQL). Start with a file, even if you have no idea what to ask.
+Recall makes both sides of your **Claude Code, Codex, pi and Antigravity** conversations searchable in [RepoQL](https://github.com/RepoQL/RepoQL). Start with a file, even if you have no idea what to ask.
 
 ```sql
 SELECT text, uri, context_uris
@@ -38,7 +38,7 @@ The test starts months after the exchange. It checks that the tool log is empty 
 
 | What you grant or keep | What that means |
 | --- | --- |
-| Read-only session folders | Claude Code uses `~/.claude/projects`, Codex uses `~/.codex/sessions` and pi uses `~/.pi/agent/sessions`. Each is optional. |
+| Read-only session folders | Claude Code uses `~/.claude/projects`, Codex uses `~/.codex/sessions`, pi uses `~/.pi/agent/sessions` and Antigravity uses `~/.gemini/antigravity`. Each is optional. |
 | Long-term history | Both speakers' turns (up to 4,000 characters each), authored reply passages (up to 16,000), file mentions, summaries and decisions can outlive the original transcript. Quoted secrets can survive too. |
 | Raw detail | Messages, calls, results and attachments live in compressed Parquet parts. The daily pass retires a part once its newest item is over 90 days old. Shared attachment bodies remain while referenced. |
 | Model use | Recall has no direct network access. RepoQL may send selected text for inference and indexing under your configuration. File and word matches work without a model. [What reaches the summary](help/reference.md#search-and-summaries) |
@@ -61,6 +61,7 @@ In a macOS or Linux shell at the project root, run the line for the harness you 
 rql import "recall://codex$PWD"
 rql import "recall://claude$PWD"
 rql import "recall://pi$PWD"
+rql import "recall://antigravity$PWD"
 ```
 
 On Windows use the absolute path with forward slashes, for example `rql import recall://codex/C:/src/shop`. Codex selects threads by their **starting directory**. A worktree outside the project needs a separate import. See [how each harness is scoped](help/reference.md#what-it-reads).
