@@ -15,7 +15,8 @@ FROM parquet_data(recall_lookup_glob(address)) data
 JOIN Files f ON f.uri = data._source_file
 WHERE (_source_file GLOB split_part(recall_lookup_glob(address), ';', 1)
     OR _source_file GLOB split_part(recall_lookup_glob(address), ';', 2)
-    OR _source_file GLOB split_part(recall_lookup_glob(address), ';', 3))
+    OR _source_file GLOB split_part(recall_lookup_glob(address), ';', 3)
+    OR _source_file GLOB split_part(recall_lookup_glob(address), ';', 4))
   AND (recall_lookup_key(address) = '' OR turn = recall_lookup_key(address) OR call_key = recall_lookup_key(address))
 GROUP BY f.root, transcript, item
 ORDER BY root, transcript, item

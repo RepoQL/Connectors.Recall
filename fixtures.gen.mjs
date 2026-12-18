@@ -964,3 +964,156 @@ briefMoment('claude-brief-gone', { b1ef0008: briefSession('b1ef0008', 9, 'Rename
 // The same words pass on twice: the person's ruling starts a session, and that session's agent starts another with it.
 briefMoment('claude-brief-chain', { b1ef0005: briefSession('b1ef0005', 0, ruled, ruled), b1ef0006: briefSession('b1ef0006', 1, ruled, ruled), b1ef0007: briefSession('b1ef0007', 2, ruled, null) });
 briefMoment('claude-brief-late-second', { b1ef0003: briefSession('b1ef0003', 1, ruled, null), b1ef0004: briefSession('b1ef0004', 0, null, ruled) });
+
+// ---- Antigravity: protobuf summaries, annotations, subagent worktrees, incremental append and sibling exclusion
+
+const pbVarint = (n) => {
+  const out = [];
+  let v = n;
+  while (v >= 0x80) { out.push((v & 0x7f) | 0x80); v = Math.floor(v / 128); }
+  out.push(v);
+  return Buffer.from(out);
+};
+const pbBytes = (field, buf) => Buffer.concat([pbVarint((field << 3) | 2), pbVarint(buf.length), buf]);
+const pbStr = (field, text) => pbBytes(field, Buffer.from(text, 'utf8'));
+const pbWorkspace = (uri, repo, branch) => Buffer.concat([
+  pbStr(1, uri),
+  pbStr(2, uri),
+  ...(repo ? [pbBytes(3, pbStr(1, repo))] : []),
+  ...(branch ? [pbStr(4, branch)] : []),
+]);
+const pbSummaryEntry = (id, { title, userTitle, workspaces = [], repo, branch, parent, root, role, worktree }) => {
+  const metaParts = [
+    ...workspaces.map(u => pbBytes(1, pbWorkspace(u, repo, branch))),
+    ...(parent ? [pbStr(5, parent)] : []),
+    ...(root ? [pbStr(6, root)] : []),
+    ...workspaces.map(u => pbStr(7, u)),
+    ...(role || worktree ? [pbBytes(8, Buffer.concat([...(role ? [pbStr(2, role)] : []), ...(worktree ? [pbStr(10, worktree)] : [])]))] : []),
+  ];
+  const summary = Buffer.concat([
+    ...(title ? [pbStr(1, title)] : []),
+    ...workspaces.map(u => pbBytes(9, pbWorkspace(u, repo, branch))),
+    ...(userTitle ? [pbBytes(15, pbStr(1, userTitle))] : []),
+    pbBytes(17, Buffer.concat(metaParts)),
+  ]);
+  return pbBytes(1, Buffer.concat([pbStr(1, id), pbBytes(2, summary)]));
+};
+
+const agMain = 'a1000001-1111-4222-8333-944455556666';
+const agSub = 'a1000002-1111-4222-8333-944455556666';
+const agSibling = 'a1000003-1111-4222-8333-944455556666';
+const agOutside = 'a1000004-1111-4222-8333-944455556666';
+const agWorktree = `/Users/alex/.gemini/antigravity/worktrees/${agMain}/subagent-verify`;
+const agProto = Buffer.concat([
+  pbSummaryEntry(agMain, { title: 'Auto order title', workspaces: [`file://${project}`], repo: 'acme/api', branch: 'feat/orders', root: agMain }),
+  pbSummaryEntry(agSub, { workspaces: [`file://${agWorktree}`], repo: 'acme/api', branch: 'subagent-verify', parent: agMain, root: agMain, role: 'Order Verifier', worktree: 'subagent-verify' }),
+  pbSummaryEntry(agSibling, { title: 'Sibling project', workspaces: [`file://${project}-v2`], repo: 'acme/api-v2', branch: 'main', root: agSibling }),
+  pbSummaryEntry(agOutside, { title: 'Outside project', workspaces: [], root: agOutside }),
+]);
+
+const agMainBase = [
+  { step_index: 0, source: 'SYSTEM_SDK', type: 'SYSTEM_MESSAGE', status: 'DONE', created_at: '2026-11-05T12:00:00Z',
+    content: 'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\nSessionStart hook\n</SYSTEM_MESSAGE>' },
+  { step_index: 1, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-11-05T12:00:05Z',
+    content: '<USER_REQUEST>\nCan we drop the original order number? We already store it as an integer.\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-05T12:00:05Z.\n</ADDITIONAL_METADATA>' },
+  { step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-05T12:00:10Z',
+    model: 'gemini-4-neon-high', input_tokens: 120, cache_read_tokens: 80, output_tokens: 45,
+    thinking: 'Inspect Order.cs and Invoice.cs before answering.',
+    tool_calls: [
+      { name: 'read_file', args: { Path: `${project}/src/Order.cs` } },
+      { name: 'call_mcp_tool', args: { ServerName: 'repoql_repoql', ToolName: 'read', Arguments: { uriGlob: 'file:///src/Invoice.cs' } } },
+    ] },
+  { step_index: 3, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-11-05T12:00:12Z',
+    content: 'Created At: 2026-11-05T12:00:11Z\nCompleted At: 2026-11-05T12:00:12Z\nShowing lines 1-20 of 20\n1: public record Order(int Number, string OriginalNumber);' },
+  { step_index: 4, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-11-05T12:00:13Z',
+    content: 'Created At: 2026-11-05T12:00:12Z\nCompleted At: 2026-11-05T12:00:13Z\n--- file:///src/Invoice.cs ---\n1: public class Invoice {}' },
+  { step_index: 5, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-05T12:00:20Z',
+    model: 'gemini-4-neon-high', input_tokens: 40, cache_read_tokens: 100, output_tokens: 20,
+    content: 'Yes. We can format the integer when we print the invoice.' },
+  { step_index: 6, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-11-05T12:01:00Z',
+    content: '<USER_REQUEST>\nThe warehouse sent both 0017 and 17 yesterday. They are different orders.\n</USER_REQUEST>' },
+  { step_index: 7, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-05T12:01:05Z',
+    model: 'gemini-4-neon-high', input_tokens: 60, cache_read_tokens: 120, output_tokens: 30,
+    tool_calls: [{ name: 'run_command', args: { CommandLine: 'dotnet test' } }] },
+  { step_index: 8, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-11-05T12:01:10Z',
+    content: 'Created At: 2026-11-05T12:01:05Z\nCompleted At: 2026-11-05T12:01:10Z\nCommand exited with code 1.\n\nCommand output:\nFailed! - Failed: 1, Passed: 4, Skipped: 0\nOrderTests.LeadingZero fails' },
+  { step_index: 9, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-05T12:01:15Z',
+    model: 'gemini-4-neon-high', input_tokens: 50, cache_read_tokens: 140, output_tokens: 25,
+    tool_calls: [
+      { name: 'edit_file', args: { Path: `${project}/src/Order.cs`, Target: 'a', Replacement: 'b' } },
+      { name: 'run_command', args: { CommandLine: 'dotnet test' } },
+    ] },
+  { step_index: 10, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-11-05T12:01:17Z',
+    content: 'Created At: 2026-11-05T12:01:15Z\nCompleted At: 2026-11-05T12:01:17Z\nApplied 1 edit in src/Order.cs' },
+  { step_index: 11, source: 'MODEL', type: 'GENERIC', status: 'RUNNING', created_at: '2026-11-05T12:01:18Z',
+    content: `Created At: 2026-11-05T12:01:18Z\nTool is running as a background task with task id: ${agMain}/task-11` },
+  { step_index: 12, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', created_at: '2026-11-05T12:01:25Z',
+    content: `The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-05T12:01:25Z sender=${agMain}/task-11 priority=MESSAGE_PRIORITY_HIGH content=Task id "${agMain}/task-11" finished with result:\nCommand exited with code 0.\n\nCommand output:\nPassed! - Failed: 0, Passed: 5, Skipped: 0\n\nLog: file:///Users/alex/.gemini/antigravity/brain/${agMain}/.system_generated/tasks/task-11.log\n</SYSTEM_MESSAGE>` },
+  { step_index: 13, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-05T12:01:28Z',
+    model: 'gemini-4-neon-high', input_tokens: 30, cache_read_tokens: 150, output_tokens: 15,
+    tool_calls: [{ name: 'run_command', args: { CommandLine: 'git push' } }] },
+  { step_index: 14, source: 'MODEL', type: 'GENERIC', status: 'CANCELED', created_at: '2026-11-05T12:01:30Z',
+    content: 'Created At: 2026-11-05T12:01:28Z\nCompleted At: 2026-11-05T12:01:30Z\nStep was canceled' },
+  { step_index: 15, source: 'SYSTEM', type: 'CHECKPOINT', status: 'DONE', created_at: '2026-11-05T12:01:35Z',
+    content: '# Resuming from a compaction\n\nKeep OriginalNumber because 0017 and 17 are distinct orders.' },
+  { step_index: 16, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-05T12:01:40Z',
+    model: 'gemini-4-neon-high', input_tokens: 20, cache_read_tokens: 100, output_tokens: 25,
+    content: 'Keeping OriginalNumber in Order.cs and added the 0017 vs 17 regression test.' },
+];
+
+const agMainExtra = [
+  { step_index: 17, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-11-05T14:15:00Z',
+    content: '<USER_REQUEST>\nAlso document the leading-zero invariant in Order.cs.\n</USER_REQUEST>' },
+  { step_index: 18, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-05T14:15:20Z',
+    model: 'gemini-4-neon-high', input_tokens: 25, cache_read_tokens: 100, output_tokens: 18,
+    content: 'Added the comment explaining 0017 vs 17 in src/Order.cs.' },
+];
+
+const agSubLines = [
+  { step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', created_at: '2026-11-05T12:02:00Z',
+    content: `The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-05T12:02:00Z sender=${agMain} priority=MESSAGE_PRIORITY_HIGH content=Verify src/Order.cs keeps both order fields.\n</SYSTEM_MESSAGE>` },
+  { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-05T12:02:05Z',
+    model: 'gemini-4-neon-high', input_tokens: 30, cache_read_tokens: 20, output_tokens: 15,
+    tool_calls: [{ name: 'read_file', args: { Path: `${agWorktree}/src/Order.cs` } }] },
+  { step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-11-05T12:02:07Z',
+    content: 'Created At: 2026-11-05T12:02:05Z\nCompleted At: 2026-11-05T12:02:07Z\nShowing lines 1-20 of 20\n1: public record Order(int Number, string OriginalNumber);' },
+  { step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-05T12:02:10Z',
+    model: 'gemini-4-neon-high', input_tokens: 20, cache_read_tokens: 30, output_tokens: 12,
+    content: 'Verified src/Order.cs keeps both Number and OriginalNumber.' },
+];
+
+const agOtherLines = [
+  { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-11-05T12:05:00Z',
+    content: '<USER_REQUEST>\nThis belongs to another project.\n</USER_REQUEST>' },
+  { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-05T12:05:05Z',
+    model: 'gemini-4-neon-high', content: 'Acknowledged.' },
+];
+
+const writeAntigravityFixture = (name, mainLines) => {
+  const dir = join(here, 'fixtures', name);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'annotations'), { recursive: true });
+  writeFileSync(join(dir, 'agyhub_summaries_proto.pb'), agProto);
+  writeFileSync(join(dir, 'annotations', `${agMain}.pbtxt`), 'title:"Keep Original Order Number"  last_user_view_time:{seconds:1797415715  nanos:0}\n');
+  const putConvo = (id, rows) => {
+    const logs = join(dir, 'brain', id, '.system_generated/logs');
+    mkdirSync(logs, { recursive: true });
+    writeFileSync(join(logs, 'transcript_full.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+  };
+  putConvo(agMain, mainLines);
+  putConvo(agSub, agSubLines);
+  putConvo(agSibling, agOtherLines);
+  putConvo(agOutside, agOtherLines);
+  const subDir = join(dir, 'brain', agMain, '.system_generated/subagents');
+  mkdirSync(subDir, { recursive: true });
+  writeFileSync(join(subDir, `${agSub}.json`), JSON.stringify({
+    conversationId: agSub,
+    subagentDescriptor: { typeName: 'self', role: 'Order Verifier' },
+    state: 'SUBAGENT_STATE_ALIVE',
+    spawnStepIndex: 16,
+    workspaceUris: [`file://${agWorktree}`],
+  }) + '\n');
+};
+
+writeAntigravityFixture('antigravity-first', agMainBase);
+writeAntigravityFixture('antigravity-second', [...agMainBase, ...agMainExtra]);

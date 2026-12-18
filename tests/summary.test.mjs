@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConnector } from './load.mjs';
 
 const {
+  default: Recall,
   selectEvidence, evidenceLine, exchangePairs, situationsOf, SUMMARY_CHARS,
   createdPullUrl, pullStep, pullVerb, pullConfirmedInOutput, pullActionOf, observed,
   stepsOf, failureLine, errorExcerpt, signatureOf, reportDigest, renderPassageMarkdown, joinSessions, BRIEF_FAN_OUT,
@@ -362,4 +363,73 @@ test('joinSessions stops coordinator hubs from merging unrelated brief children 
 test('report digests skip fenced comments and start with a real heading', () => {
   const text = 'Run this locally:\n\n```sh\n# Use offline mode\nmake offline\n```\n\n## Real result\n\nIt works.';
   assert.match(reportDigest(text), /^## Real result/);
+});
+
+test('analyze checkpoints into pieces on stop signal and skips calls scan when sessions carry opened', async () => {
+  const queries = [];
+  const puts = new Map();
+  let aborted = false;
+  const sessionRow = {
+    key: 'sess0001',
+    parent: null,
+    trimmed: false,
+    ended: '2026-11-01T00:00:00.000Z',
+    reports: null,
+    started: '2026-11-01T00:00:00.000Z',
+    firstTyped: null,
+    briefsSent: '[]',
+    briefsSentAt: '[]',
+    sideTasks: null,
+    sideTasksAt: null,
+    branches: '["feat/a"]',
+    pushed: '[]',
+    pulls: '[42]',
+    namedRepos: null,
+    pullRepos: '{"42":[null]}',
+    opened: JSON.stringify([{ transcript: 'sess0001', pulls: [42], head: 'feat/a' }]),
+  };
+  const makeInstance = () => {
+    const r = new Recall();
+    r.clock = { now: () => '2026-11-02T00:00:00.000Z' };
+    r.signal = { get aborted() { return aborted; } };
+    r.db = {
+      changes: () => ({ changed: [], removed: [], next: null }),
+      get: () => null,
+      getMany: () => ({}),
+      put: (col, key, val) => puts.set(`${col}:${key}`, val),
+      remove: () => {},
+      query: (sql) => {
+        queries.push(sql);
+        if (sql.includes("collection = 'sessions'") && sql.includes("value->>'repo'")) return [{ repo: 'acme/api', n: 1 }];
+        if (sql.includes("collection = 'sessions'") && sql.includes("value->>'opened'")) return [sessionRow];
+        if (sql.includes("collection = 'sessions'")) return [sessionRow];
+        if (sql.includes("collection = 'summaries'")) return [{ key: 'sess0001', basis: '4/2026-11-01T00:00:00.000Z', headline: 'Done' }];
+        if (sql.includes("collection = 'calls'")) throw new Error('Should not scan calls when all sessions carry opened');
+        return [];
+      },
+    };
+    return r;
+  };
+
+  // Abort once summaries finishes and pieces starts: returns pieces cursor without re-running summaries.
+  const first = makeInstance();
+  const origQuery = first.db.query;
+  first.db.query = (sql) => {
+    const res = origQuery(sql);
+    if (sql.includes("value->'opened'")) aborted = true;
+    return res;
+  };
+  const paused = await first.analyze({ full: false, since: 0, until: 1 });
+  assert.deepEqual(JSON.parse(paused.cursor), { phase: 'pieces' });
+  assert.equal(puts.size, 0);
+
+  // Resume directly in pieces phase: never re-scans turns/summaries, never scans calls, writes pieces.
+  aborted = false;
+  queries.length = 0;
+  const second = makeInstance();
+  const done = await second.analyze({ full: false, since: 0, until: 1 }, paused.cursor);
+  assert.equal(done, undefined);
+  assert.equal(queries.some(sql => sql.includes("collection = 'calls'")), false);
+  assert.equal(queries.some(sql => sql.includes("collection = 'summaries'")), false);
+  assert.deepEqual(puts.get('pieces:sess0001'), { piece: 'sess0001', startedBy: null, why: [], pulls: [42] });
 });

@@ -1,6 +1,6 @@
--- The URI glob of the session lookups an address reaches: the address of a session, turn, call or decision as a view's uri column gives it, a session id or transcript id in full, or a short one such as d32f4756#t0031 or d32f4756.agent-ab12cd34#c0002. A session and each of its subagents have lookups of their own. A pi session's files hold its whole key, with each dot written as a tilde: its key, such as incident@2, reaches that session, its id, such as incident or incident.part2, reaches every session with that id, and eight or more of its leading characters reach every session whose id starts with them and goes on past them without a dot. Codex files use the full thread UUID. A bare UUID or eight-character prefix can match Claude Code, pi and Codex, so their globs are joined by semicolons. A session URI always stays in its own import.
+-- The URI glob of the session lookups an address reaches: the address of a session, turn, call or decision as a view's uri column gives it, a session id or transcript id in full, or a short one such as d32f4756#t0031 or d32f4756.agent-ab12cd34#c0002. A session and each of its subagents have lookups of their own. A pi session's files hold its whole key, with each dot written as a tilde: its key, such as incident@2, reaches that session, its id, such as incident or incident.part2, reaches every session with that id, and eight or more of its leading characters reach every session whose id starts with them and goes on past them without a dot. Codex and Antigravity files use the full UUID. A bare UUID or eight-character prefix can match Claude Code, pi, Codex and Antigravity, so their globs are joined by semicolons. A session URI always stays in its own import.
 macro (address)
-CASE WHEN starts_with(address, 'recall://pi/') OR starts_with(address, 'recall://codex/')
+CASE WHEN starts_with(address, 'recall://pi/') OR starts_with(address, 'recall://codex/') OR starts_with(address, 'recall://antigravity/')
        OR (NOT starts_with(address, 'recall://') AND NOT regexp_full_match(split_part(address, '#', 1), '[0-9a-f]{8}(-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?([/.]agent-[A-Za-z0-9_-]+)?'))
 THEN CASE WHEN regexp_matches(regexp_replace(address, '#.*$', ''), '^recall://.*/(?:sessions|decisions)/[0-9]{4}-[0-9]{2}/[^/]+$')
   THEN regexp_extract(regexp_replace(address, '#.*$', ''), '^(recall://.*/)(?:sessions|decisions)/[0-9]{4}-[0-9]{2}/[^/]+$', 1)
@@ -28,5 +28,7 @@ ELSE coalesce(nullif(regexp_extract(regexp_replace(address, '#.*$', ''), '^(reca
 END
 || CASE WHEN regexp_full_match(split_part(address, '#', 1), '[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?(?:[/.]agent-[0-9a-f-]{8,36})?(?:@[0-9]+)?')
         THEN ';recall://codex/**/lookups/sessions/*/????-??-??-' || regexp_replace(split_part(address, '#', 1), '^.*[/.]agent-', '')
+          || CASE WHEN contains(address, '@') THEN '.p*.parquet' ELSE '*.p*.parquet' END
+          || ';recall://antigravity/**/lookups/sessions/*/????-??-??-' || regexp_replace(split_part(address, '#', 1), '^.*[/.]agent-', '')
           || CASE WHEN contains(address, '@') THEN '.p*.parquet' ELSE '*.p*.parquet' END
         ELSE '' END
