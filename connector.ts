@@ -4485,6 +4485,14 @@ export default class Recall extends Connector {
     return (!after || above(after)) && (!through || !above(through));
   }
 
+  /** Whether this slice owns an attachments lookup: spreads lookups across attachment slices by key hash. */
+  private takesAttachmentFile(changes: Changes, file: string): boolean {
+    const { after, through } = changes.keys ?? {};
+    const place = `${sha256(file)}/0000`;
+    const above = (bound: { collection: string; key: string }) => bound.collection < 'attachments' || (bound.collection === 'attachments' && bound.key < place);
+    return (!after || above(after)) && (!through || !above(through));
+  }
+
   /** Names each transcript that no longer matches what recall holds in the import's status, through a path no file is written at. */
   private reportHeld(): void {
     for (const row of this.rowsBetween<FileMark>('files', '', null, "(value->>'held') IS NOT NULL"))
@@ -4579,23 +4587,33 @@ export default class Recall extends Connector {
       } catch (error) { this.files.fail(path, String(error)); }
     };
     if (changes.full) {
-      // A slice lists the lookups among its own keys, so each is written by one slice, and a slice that lists none asks nothing.
+      // Every attachment-files row sits together in one slice, so each slice takes lookups by where their hash sits in attachments.
+      if (!this.bounds(changes, 'attachments')) return;
       const files = new Map<string, AttachmentFile>();
-      let next: string | undefined;
-      do {
-        const page = this.db.list<AttachmentFile>('attachment-files', { after: next });
-        for (const row of page.rows) if (row.value.sealed) files.set(row.key, row.value);
-        next = page.next;
-      } while (next);
+      for (let after = ''; ;) {
+        const page = this.db.query(
+          "SELECT key, value::VARCHAR AS value FROM kv WHERE collection = 'attachment-files' AND coalesce((value->>'sealed')::BOOLEAN, false) AND key > $1 ORDER BY key LIMIT 2000", [after]);
+        for (const row of page) {
+          const key = String(row.key), file = JSON.parse(String(row.value)) as AttachmentFile;
+          if (this.takesAttachmentFile(changes, key)) files.set(key, file);
+        }
+        if (page.length < 2000) break;
+        after = String(page[page.length - 1].key);
+      }
       if (!files.size) return;
-      // A row names its lookup in its value, which no key order follows, so asking for one lookup's rows reads the whole
-      // collection. One pass in lookup order reads it once for each page of rows, where a pass for each lookup read it
-      // once for each lookup, and that was most of a full render's time.
+      // A row names its lookup in its value, which no key order follows. Filtering to this slice's lookups keeps each slice
+      // to a few bounded scans instead of scanning the whole collection 35 times in a single slice.
+      const owned = changes.keys ? [...files.keys()] : null;
       let open = '', keys: string[] = [];
       const close = () => { const file = files.get(open); if (file) { emit(open, file, keys); files.delete(open); } keys = []; };
       for (let at: [string, number, string] = ['', -1, '']; ;) {
-        const rows = this.db.query(
-          "SELECT key, value->>'file' AS file, (value->>'order')::BIGINT AS place FROM kv WHERE collection = 'attachments' AND (value->>'file', (value->>'order')::BIGINT, key) > ($1, $2::BIGINT, $3) ORDER BY file, place, key LIMIT 10000", at);
+        const rows = owned
+          ? this.db.query(
+              "SELECT key, value->>'file' AS file, (value->>'order')::BIGINT AS place FROM kv WHERE collection = 'attachments' AND (value->>'file') IN (SELECT unnest($4::JSON::VARCHAR[])) AND (value->>'file', (value->>'order')::BIGINT, key) > ($1, $2::BIGINT, $3) ORDER BY file, place, key LIMIT 10000",
+              [...at, owned])
+          : this.db.query(
+              "SELECT key, value->>'file' AS file, (value->>'order')::BIGINT AS place FROM kv WHERE collection = 'attachments' AND (value->>'file', (value->>'order')::BIGINT, key) > ($1, $2::BIGINT, $3) ORDER BY file, place, key LIMIT 10000",
+              at);
         for (const row of rows) {
           if (String(row.file) !== open) { close(); open = String(row.file); }
           if (files.has(open)) keys.push(String(row.key));
