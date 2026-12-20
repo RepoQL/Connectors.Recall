@@ -24,7 +24,7 @@ Now you know which two orders to put in a regression test. The next reply promis
 
 ## Try it without sharing a conversation
 
-Clone this repository and run the [seven-line example transcript](example/sessions/2026/11/05/rollout-2026-11-05T12-00-00-019a5f2e-7c1d-7000-8000-000000000001.jsonl) through a **RepoQL 2.0 build with connector Parquet support**. Version 1.7.27 rejects the lookup queries.
+Clone this repository and run the [seven-line example transcript](example/sessions/2026/11/05/rollout-2026-11-05T12-00-00-019a5f2e-7c1d-7000-8000-000000000001.jsonl) through **RepoQL 2.0 or later**.
 
 ```sh
 rql connector test connector.ts --fixtures example/suite.json
@@ -47,13 +47,13 @@ The test starts months after the exchange. It checks that the tool log is empty 
 
 ## Install and import
 
-With RepoQL 2.0 or later, install from the [public NuGet feed](https://repoql.github.io/Connectors.Recall/index.json). No GitHub account or token is needed. Name the preview explicitly so a stable install never opts you into a prerelease.
+With RepoQL 2.0 or later, install from the [public NuGet feed](https://repoql.github.io/Connectors.Recall/index.json). No GitHub account or token is needed.
 
 ```sh
-rql connector install RepoQL.Connectors.Recall --source https://repoql.github.io/Connectors.Recall/index.json --version 1.0.0-preview.1
+rql connector install RepoQL.Connectors.Recall --source https://repoql.github.io/Connectors.Recall/index.json
 ```
 
-Review the permissions when prompted. Prefer to inspect the files first? The [original release](https://github.com/RepoQL/Connectors.Recall/releases/tag/v1.0.0-preview.1) contains the same `.nupkg` and its `SHA256SUMS`. [See how the feed is verified](CONTRIBUTING.md#how-the-feed-works).
+Review the permissions when prompted. Prefer to inspect the files first? Find the package and its `SHA256SUMS` on the [releases page](https://github.com/RepoQL/Connectors.Recall/releases). [See how the feed is verified](CONTRIBUTING.md#how-the-feed-works).
 
 In a macOS or Linux shell at the project root, run the line for the harness you use. Repeat for another harness if you want both histories.
 

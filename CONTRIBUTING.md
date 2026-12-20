@@ -57,7 +57,7 @@ An install without `--version` picks the highest stable version. If every versio
 
 - [Actions lockfile](.github/workflows/actions.lock) holds the verified commits for direct and nested actions. After an action change, regenerate it with `gh actions-lock` and check it with `gh actions-lock --no-fix`. Review both files together. Dependabot groups routine updates.
 - [Node](.node-version) and [RepoQL](scripts/repoql.lock.json) are pinned in the checkout. Review the Linux x64 digest against the release before changing the CLI pin. The runner verifies the binary before executing it.
-- The 1.7.27 CLI can **publish** the existing package but cannot run its Parquet queries. The package job is skipped until the pin moves to a compatible 2.x build. Release tags fail closed in the meantime. The [pipeline tests](tests/pipeline.test.ts) cover both cases.
+- The package tests require RepoQL 2.0 or later for Parquet lookups. The [pipeline tests](tests/pipeline.test.ts) also cover incompatible CLI pins.
 
 ## Release a version
 
