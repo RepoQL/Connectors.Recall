@@ -1,6 +1,6 @@
 package:
   id: RepoQL.Connectors.Recall
-  version: 1.0.0-preview.2
+  version: 1.0.0
   authors: RepoQL
 scheme: recall
 title: Coding agent session history
