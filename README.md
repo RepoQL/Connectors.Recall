@@ -73,6 +73,7 @@ Ask your agent to find a time someone reconsidered a change to a file you know. 
 | When you want to… | Start with |
 | --- | --- |
 | Resume unfinished work | `now.md` under the import root |
+| Find sessions by overlap with changed files | `SELECT headline, matched_paths, edit_paths, evidence_uris FROM recall_sessions_touching(['src/Order.cs', 'tests/Order.cs'])` |
 | Trace a proposal across sessions | `SELECT * FROM recall_work('#42')` |
 | Check why a conversation is missing | `overview.md` under the import root, then [refresh and recovery](help/reference.md#refresh-and-recovery) |
 | Read a command's exact output | Find its `uri` in `recall_calls`. Use `recall_content(uri)` while the content is published. |

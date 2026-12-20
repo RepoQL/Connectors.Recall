@@ -44,6 +44,9 @@ test('first import past 90 days keeps the exchange and project files, without th
   const expect = {
     views: {
       recall_calls: { rows: 0 },
+      "recall_sessions_touching('[src/Reader.cs,src/DocxParser.cs]')": {
+        rows: 1, contains: [{ matched_count: 2, read_paths: [], edit_paths: [] }]
+      },
       "recall_experience('', '[src/Parser.cs]')": { rows: 1 },
       "recall_experience('', '[src/Reader.cs]')": { rows: 1 },
       "recall_experience('', '[src/Direct.cs]')": { rows: 1 },
@@ -65,7 +68,26 @@ test('first import past 90 days keeps the exchange and project files, without th
     collections: { content: 0, calls: 0, attachments: 0 }
   };
   const fixture = join(dir, 'suite.json');
+  const recent = {
+    ...plain, name: 'wrapped calls before expiry', source: { codex: 'old' },
+    expect: { views: {
+      "recall_touching('**/DocxParser.cs')": { contains: [{ tool: 'exec', path: '/Users/alex/src/acme-api/src/DocxParser.cs' }] },
+      "recall_sessions_touching('[src/Reader.cs,src/DocxParser.cs,Makefile]')": {
+        rows: 1, contains: [{
+          matched_count: 3, requested_count: 3,
+          matched_paths: ['Makefile', 'src/DocxParser.cs', 'src/Reader.cs'],
+          read_paths: ['src/Reader.cs'], edit_paths: ['Makefile']
+        }]
+      },
+      "recall_sessions_touching('[Ambiguous.cs,src/Skip.cs,Outside.cs,Foreign.cs]')": { rows: 0 },
+      "recall_sessions_touching('[]')": { rows: 0 }
+    } }
+  };
   const generation = { ...aged, name: 'old on first read', source: { codex: 'old' }, expect };
   writeFileSync(fixture, JSON.stringify({ ...suite, generations: [generation] }));
-  execFileSync(process.env.RQL ?? 'rql', ['connector', 'test', process.env.RECALL_MODULE ?? join(here, 'connector.ts'), '--fixtures', fixture], { stdio: 'inherit' });
+  const cli = process.env.RQL ?? 'rql';
+  const module = process.env.RECALL_MODULE ?? join(here, 'connector.ts');
+  execFileSync(cli, ['connector', 'test', module, '--fixtures', fixture], { stdio: 'inherit' });
+  writeFileSync(fixture, JSON.stringify({ ...suite, generations: [recent] }));
+  execFileSync(cli, ['connector', 'test', module, '--fixtures', fixture], { stdio: 'inherit' });
 });

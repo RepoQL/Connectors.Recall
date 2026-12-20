@@ -310,6 +310,17 @@
               }
             ]
           },
+          "recall_sessions_touching('[Retry.cs,tests/Nested.cs,Retry.cs,missing.cs]')": {
+            "rows": 1,
+            "contains": [{
+              "session_key": "019a5f2e-7c1d-7000-8000-00000000000a",
+              "matched_count": 2,
+              "requested_count": 3,
+              "matched_paths": ["Retry.cs", "tests/Nested.cs"],
+              "read_paths": ["Retry.cs"],
+              "edit_paths": ["Retry.cs", "tests/Nested.cs"]
+            }]
+          },
           "recall_touching('Renamed.cs')": {
             "rows": 1,
             "contains": [
@@ -331,6 +342,14 @@
       "pass": "full",
       "expect": {
         "views": {
+          "recall_sessions_touching('[Retry.cs,tests/Nested.cs]')": {
+            "rows": 1,
+            "contains": [{
+              "matched_count": 2,
+              "read_paths": [],
+              "edit_paths": []
+            }]
+          },
           "recall_calls": {
             "rows": 0
           },
