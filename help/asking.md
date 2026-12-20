@@ -22,6 +22,7 @@ Each import holds one project's sessions from one harness. Choose `recall://clau
 | What resolved this failure? | | `SELECT * FROM recall_missteps`, `recall_errors`, `recall_redone` |
 | Did this test run pass? | | The `printed` column of `recall_calls` |
 | How healthy is a tool? | | `SELECT * FROM recall_tool_health(from_time, to_time)` |
+| Which sessions touched these files? | | `SELECT * FROM recall_sessions_touching(['src/Order.cs', 'tests/Order.cs'])` |
 | Who touched this file? | | `SELECT * FROM recall_touching('**/Foo.cs')` |
 | Which concepts reached a session? | `lookups/hints/<month>.csv` | `SELECT * FROM recall_concept_hints` |
 | Where did this concept come from? | | `SELECT * FROM recall_concept_origin('ConceptName')` |
@@ -37,6 +38,19 @@ Check the row's `content` column before `recall_content`. It fails when no looku
 | `pending` | The session is running or was quiet for less than an hour, so its newest rows have no file yet |
 | `expired` | Raw detail has aged out. Both speakers' turns and authored reply passages stay |
 | `gone` | No raw lookup was kept for this item. This happens on a first import of an old conversation, even with its transcript still on disk |
+
+## Find a session from changed files
+
+```sql
+SELECT headline, matched_paths, read_paths, edit_paths, evidence_uris
+FROM recall_sessions_touching(['src/Order.cs', 'tests/Order.cs'])
+WHERE matched_count = requested_count
+LIMIT 5
+```
+
+Drop the `WHERE` clause for any overlap. Use exact project-relative paths. Repeated paths count once, even across turns and subagents. Sessions with more matching files come first, then the latest match. Each entry in `evidence_uris` opens a matching call or turn for the file at the same position in `matched_paths`.
+
+Read and edit lists show requested operations. Check the call's outcome before claiming a change. Shell operands count as mentions. For Codex `exec`, Recall examines literal command, URI and patch arguments in the first 32,768 characters without running the code. Variables and computed arguments can hide paths. Calls retain up to eight file hints. After 90 days only the conversation's bounded turn mentions survive, with no access classification.
 
 ## Learning from an earlier decision
 

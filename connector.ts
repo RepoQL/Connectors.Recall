@@ -85,7 +85,10 @@ type Printed = 'failed' | 'passed' | 'unknown';
 interface Landing { pull: number; state: Landed['state']; repo: string | null }
 /** One verified pull request action from a call, carrying its own repository scope (null for project-local). */
 interface PrAction { pull: number; action: string; repo?: string | null }
+// A literal request is evidence about intent, even when the call failed or the wrapper skipped it.
+type FileHint = { path: string; access: 'read' | 'edit' | 'mention' };
 interface Call {
+  files?: FileHint[];
   at: string; turn: string | null; tool: string; server: string | null; input: string; outcome: Outcome;
   error: string | null; signature: string | null; resultChars: number; firstAttempt: boolean;
   resolvedBy?: string | null; nextTry?: string | null; fix?: string[]; printed?: Printed | null;
@@ -193,7 +196,7 @@ const SUMMARY_SCAN_PAGE = 500;
 const LEGACY_OPENED_PAGE = 2000;
 // ---- Reprocessing -----------------------------------------------------------------------------------------------
 // Raise READ_FORM only when unchanged transcripts need to be read again.
-const READ_FORM = 14;
+const READ_FORM = 15;
 // Raising SUMMARY_FORM requests fresh model work for existing summaries. Keep additive fields optional when possible.
 const SUMMARY_FORM = 4;
 // Models answered the instruction "Line 1: one sentence of ..." with its words: "one sentence: ...", "one sentence — ...".
@@ -1446,7 +1449,7 @@ interface CallEvent {
   type: 'call'; at: string; id: string; name: string; tool: string; server: string | null; family: Family; input: unknown;
   command: string; paths: string[]; pattern: string; within: string; replayed: boolean; under?: string | null; follows?: string[]; workdir?: string;
   // Literal path mentions inside a wrapper such as Codex exec. These do not describe what the outer tool touched.
-  mentions?: (cwd: string | null) => string[];
+  mentions?: (cwd: string | null) => FileHint[];
 }
 /**
  * A tool's result: the call it answers, whether it failed and whether the person declined it, its text, and its blocks. `said` is
@@ -1760,18 +1763,23 @@ class Recorder {
     const callKey = `c${pad(this.calls.length)}`;
     if (!event.replayed) {
       const owner = call.turn && this.turns[Number(call.turn.slice(1)) - 1];
-      if (owner && (asked.paths.length || event.mentions) && (owner.paths?.length ?? 0) < TURN_PATHS) {
-        const paths = owner.paths ?? [];
-        const names = asked.addresses ? projectAddresses(asked.paths) : asked.paths;
-        for (const name of names.concat(event.mentions?.(cwd) ?? [])) {
-          if (paths.length >= TURN_PATHS) break;
-          const file = projectFile(name, cwd, this.project);
-          if (!file || paths.includes(file)) continue;
-          if (utf8Size([...paths, file]) > TURN_PATH_BYTES) break;
-          paths.push(file);
-        }
-        if (paths.length) owner.paths = paths;
+      const wrapped = event.mentions?.(cwd);
+      if (wrapped) call.paths = [...new Set(wrapped.map(h => h.path))].slice(0, CALL_PATHS);
+      const names = asked.addresses ? projectAddresses(asked.paths) : asked.paths;
+      const access = family === 'edit' ? 'edit' : family === 'read' || (asked.addresses && tool === 'read') ? 'read' : 'mention';
+      const files: FileHint[] = [];
+      const paths = owner && (owner.paths ?? []);
+      for (const hint of wrapped ?? names.map((path): FileHint => ({ path, access }))) {
+        const path = projectFile(hint.path, cwd, this.project);
+        if (!path) continue;
+        if (files.length < CALL_PATHS && !files.some(f => f.path === path && f.access === hint.access))
+          files.push({ path, access: hint.access });
+        if (paths && paths.length < TURN_PATHS && !paths.includes(path) && utf8Size([...paths, path]) <= TURN_PATH_BYTES)
+          paths.push(path);
+        if (files.length >= CALL_PATHS && (!paths || paths.length >= TURN_PATHS)) break;
       }
+      if (files.length) call.files = files;
+      if (owner && paths && paths.length) owner.paths = paths;
       const report = deliveredText(server, tool, input, at);
       if (report) this.passages.set(callKey, report);
       this.byUse.set(event.id, { call, key: callKey, command: asked.text, cwd, branch: this.branch });
@@ -2267,30 +2275,58 @@ function codexPatchPaths(patch: string): string[] {
   return [...paths];
 }
 
+// Decode only the JSON-compatible escapes and literal newlines common in tool arguments.
+function codexLiteral(token: string): string | null {
+  if (!/^["'`]/.test(token) || token.includes('${')) return null;
+  try {
+    if (token[0] === '"') return JSON.parse(token);
+    const body = token.slice(1, -1).replace(/\\['`]|\\.|"|\n|\r/g, part => {
+      if (part === '"') return '\\"';
+      if (part === '\n') return '\\n';
+      if (part === '\r') return '\\r';
+      return part === "\\'" || part === '\\`' ? part[1] : part;
+    });
+    return JSON.parse('"' + body + '"');
+  } catch { return null; }
+}
+
 /**
- * In Codex's exec envelope a call to tools.exec_command is JavaScript source. Read literal command and URI arguments
- * without executing any of it. Skip dynamic expressions and relative commands whose working directory is ambiguous.
+ * Inspect the bounded prefix of Codex's exec envelope without evaluating JavaScript. Quoted strings and comments
+ * are opaque. Only literal fields and patch arguments count, even when a variable's value looks obvious.
  */
-function codexExecMentions(code: string, cwd: string | null): string[] {
-  const paths: string[] = [];
+function codexExecMentions(code: string, cwd: string | null): FileHint[] {
+  const hints: FileHint[] = [];
   const prefix = code.slice(0, 32_768);
   const dir = /\bworkdir\b/.test(prefix) ? null : cwd;
-  for (const match of prefix.matchAll(/(?:^|[{,])\s*["']?(cmd|uriGlob)["']?\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60)\s*(?=[,}])/g)) {
-    const literal = match[2];
-    if (literal.includes('${')) continue;
-    let text: string;
-    if (literal[0] === '"') {
-      try { text = JSON.parse(literal); } catch { continue; }
-    } else text = literal.slice(1, -1).replace(/\\(['"\\])/g, '$1');
-    const names = match[1] === 'uriGlob'
-      ? projectAddresses(addressesOf(text))
-      : shellPaths(text, dir).filter(name => /^(?:\/|file:|worktree:)/.test(name));
-    for (const name of names) {
-      paths.push(name);
-      if (paths.length >= TURN_PATHS) return paths;
+  const tokens = prefix.match(/\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|[\w$]+|\S/g)
+    ?.filter(t => !t.startsWith('//') && !t.startsWith('/*')) ?? [];
+  const objects: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    // Only a direct tools.name(...) establishes the operation. Helpers can still supply path mentions.
+    const tool = tokens[i - 1] === '(' && tokens[i - 3] === '.' && tokens[i - 4] === 'tools' ? tokens[i - 2] : '';
+    if (token === '{') objects.push(tool);
+    if (token === '}') objects.pop();
+    const patch = tool === 'apply_patch' && tokens[i + 1] === ')';
+    let field = '';
+    if (!patch) {
+      if (tokens[i - 1] !== ':' || !['{', ','].includes(tokens[i - 3]) || ![',', '}'].includes(tokens[i + 1])) continue;
+      field = tokens[i - 2].replace(/^['"]|['"]$/g, '');
+      if (field !== 'cmd' && field !== 'uriGlob') continue;
+    }
+    const text = codexLiteral(token);
+    if (text === null) continue;
+    const read = field === 'uriGlob' && /^mcp__\w+__read$/.test(objects[objects.length - 1]);
+    const access = patch ? 'edit' : read ? 'read' : 'mention';
+    const names = patch ? codexPatchPaths(text)
+      : field === 'cmd' ? shellPaths(text, dir).filter(name => /^(?:\/|file:|worktree:)/.test(name))
+      : projectAddresses(addressesOf(text));
+    for (const path of names) {
+      if (path.length <= PATH_CHARS && !hints.some(h => h.path === path && h.access === access)) hints.push({ path, access });
+      if (hints.length >= TURN_PATHS) return hints;
     }
   }
-  return paths;
+  return hints;
 }
 
 function codexCall(p: any, at: string, id: string): CallEvent {
@@ -4862,6 +4898,7 @@ export default class Recall extends Connector {
           at: c.at, turn: c.turn, tool: c.tool, server: c.server, input: head(oneLine(c.input), 240), outcome: c.outcome, error: c.error ? head(oneLine(c.error), ERROR_TEXT) : null,
           signature: c.signature, result_chars: c.resultChars, first_attempt: c.firstAttempt, resolved_by: c.resolvedBy ?? null, next_try: c.nextTry ?? null,
           fix: c.fix ?? [], printed: c.printed ?? null, shell_class: c.shellClass, target: c.target, detour: c.detour, after_failure: c.afterFailure,
+          ...(c.files ? { files: c.files } : {}),
           paths: c.paths, pulls: orderedPulls, pr_action: prAction,
           ...(publishedActions?.length ? { pr_actions: publishedActions } : {}),
           content_state: this.contentOf(parts, c.item), family: c.family || null,
