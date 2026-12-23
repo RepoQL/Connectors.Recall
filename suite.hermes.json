@@ -1,0 +1,529 @@
+{
+  "import": "recall://hermes/Users/alex/src/acme-api",
+  "generations": [
+    {
+      "name": "Hermes reads one project's sessions from each agent's database",
+      "clock": "2026-11-05T14:00:00Z",
+      "source": {
+        "hermes": "fixtures/hermes-first"
+      },
+      "pass": "full",
+      "expect": {
+        "collections": {
+          "sessions": 7
+        },
+        "paths": {
+          "sessions/2026-11/2026-11-05-20261105_120000_aaaaaa.rqlobject": {
+            "contains": [
+              "\"harness\":\"hermes\""
+            ]
+          },
+          "sessions/2026-11/2026-11-05-20261105_120200_bbbbbb.rqlobject": {
+            "contains": [
+              "\"kind\":\"subagent\"",
+              "\"worktree\":null"
+            ]
+          },
+          "sessions/2026-11/2026-11-05-job~one.rqlobject": {
+            "exists": true
+          },
+          "sessions/2026-11/2026-11-05-20261105_120700_ffffff.rqlobject": {
+            "absent": true
+          },
+          "sessions/2026-11/2026-11-05-20261105_120800_99999999.rqlobject": {
+            "absent": true
+          },
+          "passages/20261105_120000_aaaaaa/pt0002.md": {
+            "contains": [
+              "Yes. We can format the integer when we print the invoice."
+            ]
+          },
+          "passages/20261105_120000_aaaaaa/agent-20261105_120200_bbbbbb/pt0002.md": {
+            "contains": [
+              "Verified src/Order.cs keeps both Number and OriginalNumber."
+            ]
+          },
+          "passages/20261105_120500_eeeeee/pk0001.md": {
+            "contains": [
+              "The invoice total is GrandTotal."
+            ]
+          },
+          "overview.md": {
+            "contains": [
+              "Hermes databases an older Hermes wrote, which recall cannot read until Hermes is updated and opens them: 1."
+            ]
+          }
+        },
+        "views": {
+          "recall_sessions": {
+            "rows": 6,
+            "contains": [
+              {
+                "session_id": "20261105_120000_aaaaaa",
+                "harness": "hermes",
+                "title": "Keep the original order number",
+                "turns": 4,
+                "calls": 7,
+                "input_tokens": 320,
+                "cache_read_tokens": 690,
+                "output_tokens": 160,
+                "models": [
+                  "nous/hermes-6"
+                ]
+              },
+              {
+                "session_id": "local-cccccccc",
+                "turns": 2,
+                "calls": 0,
+                "forked_from": "20261105_120000_aaaaaa"
+              },
+              {
+                "session_id": "20261105_120500_eeeeee",
+                "turns": 2,
+                "compactions": 1,
+                "forked_from": "20261105_120400_dddddd"
+              },
+              {
+                "session_id": "job.one",
+                "turns": 2
+              },
+              {
+                "session_id": "cron_nightly_20261105_120600",
+                "turns": 2
+              }
+            ]
+          },
+          "recall_turns": {
+            "rows": 16,
+            "contains": [
+              {
+                "harness": "hermes",
+                "session_id": "20261105_120000_aaaaaa",
+                "turn": "t0001",
+                "speaker": "person",
+                "kind": "typed",
+                "text": "Can we drop the original order number? We already store it as an integer.",
+                "paths": [
+                  "src/Order.cs",
+                  "src/Invoice.cs"
+                ]
+              },
+              {
+                "session_id": "20261105_120000_aaaaaa",
+                "turn": "t0003",
+                "kind": "typed",
+                "text": "The warehouse sent both 0017 and 17 yesterday. They are different orders.",
+                "paths": [
+                  "src/Order.cs"
+                ]
+              },
+              {
+                "kind": "brief",
+                "text": "TASK: Verify src/Order.cs keeps both order fields.",
+                "paths": [
+                  "src/Order.cs"
+                ]
+              },
+              {
+                "kind": "brief",
+                "text": "Check the nightly order import."
+              },
+              {
+                "session_id": "local-cccccccc",
+                "turn": "t0001",
+                "text": "Try it with a value type instead."
+              }
+            ]
+          },
+          "recall_calls": {
+            "rows": 8,
+            "contains": [
+              {
+                "tool": "read_file",
+                "family": "read",
+                "outcome": "answer"
+              },
+              {
+                "server": "repoql",
+                "tool": "read",
+                "outcome": "answer"
+              },
+              {
+                "tool": "terminal",
+                "family": "shell",
+                "input": "dotnet test",
+                "outcome": "error",
+                "printed": "failed"
+              },
+              {
+                "tool": "terminal",
+                "family": "shell",
+                "input": "dotnet test",
+                "outcome": "answer",
+                "printed": "passed"
+              },
+              {
+                "tool": "terminal",
+                "input": "git push",
+                "outcome": "rejected"
+              },
+              {
+                "tool": "patch",
+                "family": "edit",
+                "outcome": "answer"
+              },
+              {
+                "tool": "search_files",
+                "family": "search",
+                "outcome": "empty"
+              }
+            ]
+          },
+          "recall_address('20261105_120000_aaaaaa')": {
+            "rows": 1
+          },
+          "recall_address('20261105_120000_aaaaaa/agent-20261105_120200_bbbbbb')": {
+            "rows": 1
+          },
+          "recall_address('job.one')": {
+            "rows": 1
+          },
+          "recall_address('20261105')": {
+            "rows": 4
+          },
+          "recall_address('recall://hermes/Users/alex/src/acme-api/sessions/2026-11/2026-11-05-20261105_120000_aaaaaa.rqlobject#symbol=t0002')": {
+            "rows": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "An untouched database is not opened again",
+      "clock": "2026-11-05T14:05:00Z",
+      "pass": "incremental",
+      "expect": {
+        "written": 0,
+        "changed": 0
+      }
+    },
+    {
+      "name": "Pruned, compacted, undone and restated rows keep every earlier turn in place",
+      "clock": "2026-11-05T15:30:00Z",
+      "source": {
+        "hermes": "fixtures/hermes-second"
+      },
+      "pass": "incremental",
+      "expect": {
+        "paths": {
+          "passages/20261105_120000_aaaaaa/pk0001.md": {
+            "contains": [
+              "Keep OriginalNumber because 0017 and 17 are distinct orders."
+            ]
+          },
+          "overview.md": {
+            "contains": [
+              "reads no further: 0."
+            ]
+          }
+        },
+        "views": {
+          "recall_sessions": {
+            "rows": 6,
+            "contains": [
+              {
+                "session_id": "20261105_120000_aaaaaa",
+                "turns": 11,
+                "calls": 7,
+                "compactions": 1
+              }
+            ]
+          },
+          "recall_turns": {
+            "rows": 23,
+            "contains": [
+              {
+                "session_id": "20261105_120000_aaaaaa",
+                "turn": "t0001",
+                "text": "Can we drop the original order number? We already store it as an integer."
+              },
+              {
+                "session_id": "20261105_120000_aaaaaa",
+                "turn": "t0004",
+                "text": "Keeping OriginalNumber in Order.cs and added the 0017 vs 17 regression test."
+              },
+              {
+                "session_id": "20261105_120000_aaaaaa",
+                "turn": "t0005",
+                "text": "Rename it to LegacyNumber."
+              },
+              {
+                "session_id": "20261105_120000_aaaaaa",
+                "turn": "t0007",
+                "text": "Also document the leading-zero invariant in Order.cs."
+              },
+              {
+                "session_id": "20261105_120000_aaaaaa",
+                "turn": "t0008",
+                "text": "Mention 0017 by name."
+              },
+              {
+                "session_id": "20261105_120000_aaaaaa",
+                "turn": "t0010",
+                "kind": "command",
+                "text": "/review"
+              }
+            ]
+          },
+          "recall_calls": {
+            "rows": 8
+          }
+        }
+      }
+    },
+    {
+      "name": "Both sides and file hints outlast the raw detail",
+      "clock": "2027-02-10T00:00:00Z",
+      "source": {
+        "hermes": "fixtures/hermes-second"
+      },
+      "pass": "full",
+      "expect": {
+        "paths": {
+          "lookups/sessions/2026-11/2026-11-05-20261105_120000_aaaaaa.p0001.parquet": {
+            "absent": true
+          },
+          "passages/20261105_120000_aaaaaa/pt0002.md": {
+            "exists": true
+          }
+        },
+        "views": {
+          "recall_calls": {
+            "rows": 0
+          },
+          "recall_turns": {
+            "rows": 23
+          },
+          "recall_experience('', '[src/Order.cs]')": {
+            "contains": [
+              {
+                "text": "Can we drop the original order number? We already store it as an integer.",
+                "shared_paths": [
+                  "src/Order.cs"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "answers": [
+    {
+      "decide": {
+        "state": {
+          "message": "Can we drop the original order number? We already store it as an integer."
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    },
+    {
+      "decide": {
+        "state": {
+          "message": "The warehouse sent both 0017 and 17 yesterday. They are different orders."
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    },
+    {
+      "decide": {
+        "state": {
+          "message": "Try it with a value type instead."
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    },
+    {
+      "decide": {
+        "state": {
+          "message": "Name the invoice total."
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    },
+    {
+      "decide": {
+        "state": {
+          "message": "Use it in the export as well."
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    },
+    {
+      "decide": {
+        "state": {
+          "message": "What does this invoice show?"
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    },
+    {
+      "decide": {
+        "state": {
+          "message": "Rename it to LegacyNumber."
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    },
+    {
+      "decide": {
+        "state": {
+          "message": "Also document the leading-zero invariant in Order.cs."
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    },
+    {
+      "decide": {
+        "state": {
+          "message": "Mention 0017 by name."
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    }
+  ]
+}

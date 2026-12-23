@@ -3,7 +3,7 @@
 // Find the symbol for the question you have. See docs/design.md for the trade-offs.
 //   Recall.parse       Which project did we agree to read?
 //   Recall.fetch       Which transcripts changed, and where can a later call resume?
-//   readClaudeCode, readCodex, readPi, readAntigravity    What happened in this harness?
+//   readClaudeCode, readCodex, readPi, readAntigravity, readHermes    What happened in this harness?
 //   Recorder.take      Who said it, what were they answering, and which files came up?
 //   Recall.analyze     What can we infer once the session goes quiet?
 //   selectEvidence    Which exchanges fit the model budget without separating a reply from its question?
@@ -43,6 +43,10 @@ interface FileMark {
   // Whether the first read of a pi fork kept its header's parentSession as a note, which every later read of the file does too,
   // so that a reread hands over the items the first read did, whatever recall has learned of the parent since.
   pathNote?: boolean;
+  // A Hermes session or database as last read: a print of what its rows add up to, or of the database file and its log.
+  seen?: string;
+  // Whether a Hermes branch's first read left out the messages it was opened with, which every later read does too.
+  copies?: boolean;
 }
 
 /** What a session's calls added up to, kept on the session because its call rows expire. */
@@ -512,7 +516,7 @@ function projectFile(path: string, cwd: string | null, project: string): string 
   const full = resolved(uri ? project : cwd, uri ? uri[1] : recallPath(path).replace(/\\/g, '/'));
   if (!full || !within(full, project)) return null;
   // The reader has already identified a path. Explicit files such as ./Dockerfile and Makefile need no suffix.
-  const relative = full.slice(project.length).replace(/^\//, '').replace(/^\.(?:claude|codex)\/worktrees\/[^/]+(?:\/|$)/, '');
+  const relative = full.slice(project.length).replace(/^\//, '').replace(/^\.(?:(?:claude|codex)\/)?worktrees\/[^/]+(?:\/|$)/, '');
   return relative || null;
 }
 
@@ -2995,6 +2999,207 @@ function readAntigravity(text: string, meta: AntigravityMeta | null, facts: Sess
   return { ...done, stopped: false };
 }
 
+// ---- Hermes Agent's reader ------------------------------------------------------------------------------------------
+//
+// Hermes keeps every session of one agent in a SQLite database and changes rows after it writes them. Pruning shortens a tool
+// result in place and archives the original as a second row. Compaction archives rows and inserts the ones it keeps again.
+// Each copy keeps its `message_uid`, so recall reads a message once, at the place of its first row, from its fullest copy.
+// Every later change then only adds messages at the end, which is what the recorder's numbering needs.
+
+/** How a Hermes session relates to the session its row names as its parent. A reset starts afresh and copies nothing. */
+type HermesLink = 'delegate' | 'branch' | 'compression' | 'reset';
+interface HermesSession {
+  id: string; source: string; cwd: string | null; branch: string | null; title: string | null;
+  parent: string | null; link: HermesLink | null; started: number;
+  usage: { input: number; output: number; cacheRead: number; cacheWrite: number };
+}
+/** One message, from its fullest copy. `live` is false once the person has undone it. */
+interface HermesRow {
+  uid: string; role: string; content: string | null; callId: string | null; calls: string | null; tool: string | null; timestamp: number;
+  reasoning: string | null; reply: string | null; sent: string | null; kind: string | null; metadata: string | null;
+  observed: boolean; summary: boolean; live: boolean;
+}
+/** What the reader is told of a session beside its rows. `copies` says it opened with rows copied from `forkedFrom`. */
+interface HermesContext { session: HermesSession; models: string[]; forkedFrom: string | null; copies: boolean }
+
+const HERMES_FAMILIES = new Map<string, Family>([
+  ['terminal', 'shell'], ['read_file', 'read'], ['write_file', 'edit'], ['patch', 'edit'], ['search_files', 'search'],
+]);
+// Sessions a schedule, a board or a webhook starts. Their prompts are assignments that nobody typed into the conversation.
+const HERMES_UNATTENDED = new Set(['cron', 'kanban', 'webhook', 'subagent']);
+// Text Hermes writes in the person's place.
+const HERMES_NOTICE = /^\s*\[(?:System: (?:Your previous response was truncated|The previous response was cut off|Your previous tool call)|Your active task list was preserved across context compression\]|IMPORTANT: (?:Background process |Shell hook wake\.))/;
+
+const hermesTime = (seconds: number): string => Number.isFinite(seconds) ? new Date(seconds * 1000).toISOString() : '';
+/** A Hermes id as a key: API callers choose some ids, so any character a file name cannot hold is written `-`. */
+const hermesKey = (id: string): string => id.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 120);
+
+function hermesJson(text: string | null): any {
+  if (!text) return null;
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+/** A stored message's content. A list of parts is kept as JSON after a NUL and `json:`. */
+function hermesContent(content: string | null): unknown {
+  if (content === null || !content.startsWith('\0json:')) return content ?? '';
+  try { return JSON.parse(content.slice(6)); } catch { return content; }
+}
+
+function hermesText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  return Array.isArray(content) ? content.filter(part => typeof part?.text === 'string').map(part => part.text as string).join('\n') : '';
+}
+
+function hermesBlocks(content: unknown): Block[] {
+  if (typeof content === 'string') return content ? [{ kind: 'text', detail: '', text: () => content }] : [];
+  if (!Array.isArray(content)) return content && typeof content === 'object' ? [{ kind: 'other', detail: 'object', text: () => JSON.stringify(content) }] : [];
+  return content.map((part: any): Block => {
+    if (typeof part?.text === 'string') return { kind: 'text', detail: '', text: () => part.text };
+    const url: unknown = part?.image_url?.url ?? part?.image_url;
+    if (typeof url === 'string') return { kind: 'image', detail: /^data:([^;,]+)/.exec(url)?.[1] ?? 'image', text: () => url.replace(/^data:[^,]*,/, '') };
+    return { kind: 'other', detail: String(part?.type ?? 'unknown'), text: () => JSON.stringify(part) ?? '' };
+  });
+}
+
+/** What the person said in a `user` row, or null when Hermes wrote it: a notice, a nudge or a copy of a request still under way. */
+function hermesPerson(row: Pick<HermesRow, 'kind' | 'metadata' | 'sent'>, text: string): { kind: 'typed' | 'command'; text: string } | null {
+  if (row.kind === 'steer') {
+    // A steer reaches the model inside a marker, which is in the text sent when the row itself holds the turn's first prompt.
+    const steer = /\[OUT-OF-BAND USER MESSAGE[^\n]*\n([\s\S]*?)\[\/OUT-OF-BAND USER MESSAGE\]/;
+    return { kind: 'typed', text: (steer.exec(text) ?? steer.exec(row.sent ?? ''))?.[1].trim() || text };
+  }
+  if (row.kind && row.kind !== 'content_refused') return null;
+  if (hermesJson(row.metadata)?.compaction_inflight_task_restatement || HERMES_NOTICE.test(text)) return null;
+  // `/skill words` is stored as the whole skill with the person's words after it, or before the skills of a bundle.
+  const skill = /^\[IMPORTANT: The user has invoked the "([^"]*)"/.exec(text);
+  if (!skill) return { kind: 'typed', text };
+  const bundle = text.slice(0, text.indexOf('\n') < 0 ? text.length : text.indexOf('\n')).includes(' skill bundle,');
+  const marker = bundle ? '\nUser instruction: ' : 'The user has provided the following instruction alongside the skill invocation: ';
+  const start = bundle ? text.indexOf(marker) : text.lastIndexOf(marker);
+  const words = start < 0 ? '' : text.slice(start + marker.length).split(bundle ? '\n\n[Loaded as part of the ' : '\n\n[Runtime note:')[0].trim();
+  return words ? { kind: 'typed', text: words } : { kind: 'command', text: skill[1].startsWith('/') ? skill[1] : `/${skill[1]}` };
+}
+
+/** A compaction's account of what it replaced, without the instructions to the model around it. */
+function hermesHandoff(text: string): string {
+  return text.split('[END OF PRIOR CONTEXT — COMPACTION SUMMARY BELOW]').at(-1)!
+    .split('--- END OF CONTEXT SUMMARY')[0].trim().replace(/^\[CONTEXT (?:COMPACTION|SUMMARY)[^\n]*(?:\n+|$)/, '').trim();
+}
+
+function hermesCall(entry: any, at: string, id: string): CallEvent {
+  const object = (value: unknown): Record<string, unknown> => {
+    const parsed = typeof value === 'string' ? hermesJson(value) : value;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  };
+  let name = String(entry?.function?.name ?? entry?.name ?? 'tool');
+  let input = object(entry?.function?.arguments ?? entry?.arguments);
+  // Hermes reaches a deferred tool, which is most MCP tools, through one named tool_call.
+  if (name === 'tool_call' && Array.isArray(input.calls) && input.calls.length === 1 && typeof input.calls[0]?.name === 'string') {
+    name = input.calls[0].name;
+    input = object(input.calls[0].arguments);
+  }
+  const { tool, server } = toolName(name);
+  const family: Family = server ? '' : HERMES_FAMILIES.get(tool) ?? '';
+  const str = (value: unknown): string => typeof value === 'string' ? value : '';
+  const path = str(input.path);
+  const paths = family === 'edit' && str(input.patch) ? codexPatchPaths(str(input.patch)) : family === 'read' || family === 'edit' ? [path].filter(Boolean) : [];
+  return {
+    type: 'call', at, id, name, tool, server, family, input, command: family === 'shell' ? str(input.command) : '', paths,
+    pattern: family === 'search' ? str(input.pattern) : '', within: family === 'search' ? path : '', replayed: false,
+    ...(family === 'shell' && str(input.workdir) ? { workdir: str(input.workdir) } : {}),
+  };
+}
+
+/** A tool's result. Hermes states an exit code, an error or a refusal in the result's JSON, and wraps what an outside tool said in a warning. */
+function hermesResult(content: unknown, tool: string | null, call: string | null, at: string): ResultEvent & { cwd?: string } {
+  const raw = hermesText(content);
+  const inner = /^<untrusted_tool_result source="[^"\n]*">\n[^\n]*\n\n([\s\S]*)\n<\/untrusted_tool_result>\s*$/.exec(raw)?.[1] ?? raw;
+  const parsed = inner.startsWith('{') ? hermesJson(inner) : null;
+  const shell = tool === 'terminal';
+  const error = typeof parsed?.error === 'string' ? parsed.error : parsed?.error ? JSON.stringify(parsed.error) : '';
+  const refused = parsed?.status === 'blocked' || /^\s*BLOCKED:/.test(error);
+  const exit: unknown = parsed?.exit_code;
+  // A command that waits for approval or went on in the background has not finished.
+  const pending = parsed?.status === 'pending_approval' || shell && !refused && (parsed?.status === 'yielded_to_background' || exit === 0 && typeof parsed?.session_id === 'string');
+  const failed = !pending && (refused || (shell && typeof exit === 'number' ? exit !== 0 : !!error || parsed?.success === false));
+  const text = shell && parsed ? [parsed.output, error].filter(part => typeof part === 'string' && part).join('\n')
+    : failed ? error || inner
+    : tool === 'search_files' && parsed?.total_count === 0 ? 'No matches found'
+    : tool === 'read_file' && typeof parsed?.content === 'string' ? parsed.content
+    : typeof parsed?.result === 'string' ? parsed.result : inner;
+  return {
+    type: 'result', at, call, failed, declined: refused && /denied (?:this|execute_code)|denied by (?:the )?user/i.test(error), text, blocks: hermesBlocks(content), replayed: false,
+    ...(pending ? { pending } : {}), ...(shell && typeof parsed?.cwd === 'string' ? { cwd: recallPath(parsed.cwd) } : {}),
+  };
+}
+
+/** Reads one Hermes session's messages through the shared Recorder. */
+function readHermes(rows: Iterable<HermesRow>, context: HermesContext, facts: SessionFacts, keep: Keep, stop: () => boolean): Read & { stopped: boolean } {
+  const rec = new Recorder(facts, keep);
+  const { session } = context;
+  const brief = facts.parent !== null || HERMES_UNATTENDED.has(session.source) || session.link === 'delegate';
+  rec.take({ type: 'place', at: hermesTime(session.started), cwd: session.cwd, branch: session.branch }, '');
+  if (session.title) rec.take({ type: 'title', title: session.title }, '');
+  if (context.forkedFrom) rec.take({ type: 'forked', from: context.forkedFrom }, '');
+  rec.take({ type: 'usage', ...session.usage, model: context.models[0] ?? null }, '');
+  for (const model of context.models.slice(1)) rec.take({ type: 'usage', input: 0, output: 0, cacheRead: 0, cacheWrite: 0, model }, '');
+  // The last thing the agent said, and the last one the person has not undone, which is what a later message answers.
+  let said: HermesRow | null = null, standing: { id: string; text: string } | null = null;
+  let latest = session.started;
+
+  for (const row of rows) {
+    if (stop()) return { session: rec.session, turns: [], calls: [], passages: new Map(), stopped: true };
+    // A copy keeps its instant, which is older than the session it was copied into. Only the summary is new there.
+    if (context.copies && row.timestamp < session.started && !row.summary) continue;
+    const at = hermesTime(row.timestamp);
+    // The print must hold when Hermes rewrites the row or stores it again, so it names the message and never its text.
+    const line = `${row.role} ${row.timestamp} ${row.uid}`;
+    const take = (event: SessionEvent) => rec.take(event, line);
+    const content = hermesContent(row.content), text = hermesText(content);
+    const note = (type: string) => { if (text.trim()) take({ type: 'note', at, noteType: type, body: () => text }); };
+    // A summary is stored after the messages it kept and dated before them, so it never moves the session's end back.
+    if (row.timestamp >= latest) { latest = row.timestamp; take({ type: 'place', at, cwd: null, branch: null }); }
+
+    if (row.summary) {
+      take({ type: 'compaction', at });
+      note('compaction');
+      take({ type: 'handoff', at, text: hermesHandoff(text) });
+    } else if (row.role === 'user') {
+      const blocks = hermesBlocks(content);
+      // What others said in a room, which was not addressed to the agent.
+      if (row.observed) { take({ type: 'blocks', at, blocks }); continue; }
+      const person = hermesPerson(row, text);
+      if (!person) { note(row.kind ?? 'notice'); continue; }
+      if (!person.text.trim() && !blocks.length) continue;
+      const undone = said && !said.live && row.live;
+      take({ type: 'person', at, text: person.text, kind: brief ? 'brief' : person.kind, blocks, id: row.uid, replayed: false,
+        ...(undone ? { answers: standing?.text ?? null, ancestor: standing?.id ?? null } : {}) });
+    } else if (row.role === 'assistant') {
+      if (row.kind) { note(row.kind === 'failed_turn' ? 'error' : row.kind); continue; }
+      if (row.reasoning?.trim()) { const thought = row.reasoning; take({ type: 'thinking', at, text: thought }); }
+      // A reply from a Responses model can be stored only among the items it was sent as.
+      const items = text.trim() ? null : hermesJson(row.reply);
+      const words = !Array.isArray(items) ? text
+        : items.filter(item => item?.type === 'message').flatMap(item => Array.isArray(item.content) ? item.content : []).map(part => part?.text).filter(part => typeof part === 'string').join('\n\n');
+      if (words.trim()) {
+        take({ type: 'agent', at, id: row.uid, text: words, replayed: false });
+        said = row;
+        if (row.live) standing = { id: row.uid, text: words };
+      }
+      const other = hermesBlocks(content).filter(block => block.kind !== 'text');
+      if (other.length) take({ type: 'blocks', at, blocks: other });
+      const calls = hermesJson(row.calls);
+      if (Array.isArray(calls)) calls.forEach((entry, index) => take(hermesCall(entry, at, String(entry?.id ?? entry?.call_id ?? `${row.uid}#${index}`))));
+      else if (row.calls) take({ type: 'unread' });
+    } else if (row.role === 'tool') {
+      const { cwd, ...result } = hermesResult(content, row.tool, row.callId, at);
+      take(result);
+      if (cwd) take({ type: 'place', at, cwd, branch: null });
+    } else note(row.role);
+  }
+  return { ...rec.finish(), stopped: false };
+}
+
 /** The key recall gave a session, which a subagent's record shares with its session: its own transcript's key, or its session's. */
 const keyOf = (session: Session): string => session.parent ?? session.transcript;
 
@@ -3212,7 +3417,16 @@ function joinSessions(all: { key: string; value: PieceSession }[], openedCalls: 
 // ---- The connector ----------------------------------------------------------------------------------------------
 
 /** The harness an import reads, named by its URI's authority, which is also the source root it reads. */
-type Harness = 'claude' | 'codex' | 'pi' | 'antigravity';
+type Harness = 'claude' | 'codex' | 'pi' | 'antigravity' | 'hermes';
+const HARNESS_NAMES: Record<Harness, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'pi', antigravity: 'Antigravity', hermes: 'Hermes Agent' };
+/** One Hermes database: every session it holds, and the size, instant and print of each one this import reads. */
+interface HermesIndex { sessions: Map<string, HermesSession>; stats: Map<string, Stat> }
+interface Stat { size: number; modified: string; seen?: string }
+// What one message weighs. octet_length reads a value's length from the row's header, never the value.
+const HERMES_BYTES = "coalesce(octet_length(content), octet_length(codex_message_items), 0) + coalesce(octet_length(tool_calls), 0) + coalesce(octet_length(reasoning), octet_length(reasoning_content), 0) + CASE WHEN display_kind = 'steer' THEN coalesce(octet_length(api_content), 0) ELSE 0 END";
+// A reply holds 16 MiB of JSON, in which one byte of text can take six, and three bytes of a blob take four.
+const HERMES_BATCH_BYTES = 2_000_000;
+const HERMES_SLICE_BYTES = 8_000_000;
 /** What an import reads: its project, the project's folder name in the harness's root, and the harness. An import an earlier version parsed has no harness, and is Claude Code's. */
 interface Target { project: string; slug: string; harness?: Harness }
 interface Position {
@@ -3225,10 +3439,10 @@ interface AnalyzePosition { phase: 'acts' | 'summaries' | 'pieces'; after?: stri
 
 export default class Recall extends Connector {
   static parse(uri: ImportUri): ImportTarget {
-    if ((uri.authority !== 'claude' && uri.authority !== 'codex' && uri.authority !== 'pi' && uri.authority !== 'antigravity') || uri.path.length === 0 || uri.query.length > 0 || uri.path.some(part => !part || part === '.' || part === '..'))
-      throw new InvalidImport('A recall import names the source root claude, codex, pi or antigravity and a project\'s absolute path without its leading slash, ' +
+    if (!Object.hasOwn(HARNESS_NAMES, uri.authority) || uri.path.length === 0 || uri.query.length > 0 || uri.path.some(part => !part || part === '.' || part === '..'))
+      throw new InvalidImport('A recall import names the source root claude, codex, pi, antigravity or hermes and a project\'s absolute path without its leading slash, ' +
         'such as recall://codex/Users/alex/src/acme-api for the project at /Users/alex/src/acme-api.');
-    const harness: Harness = uri.authority;
+    const harness = uri.authority as Harness;
     // A Windows project, such as recall://pi/C:/src/acme for C:\src\acme, is kept as /C:/src/acme, the form each reader puts a
     // session's folder in before it is compared.
     const given = `/${uri.path.join('/')}`, project = recallPath(given);
@@ -3255,6 +3469,9 @@ export default class Recall extends Connector {
   private takenKeys?: Set<string>;
   // The bytes of transcripts this call has started on, which is what the sandbox can count of the time it has spent.
   private readSoFar = 0;
+  // Each Hermes database this call listed, as it stood before it was read, and whether anything in one was left for a later pass.
+  private readonly stamps = new Map<string, string>();
+  private postponed = false;
   // Whether this call sealed a part, which owes its bodies their files.
   private partSealed = false;
   private put<T>(collection: string, key: string, value: T, time?: string): void {
@@ -3289,6 +3506,7 @@ export default class Recall extends Connector {
     // never asked for, and one deleted between calls moves no other folder's place.
     for (let folder = this.nextFolder(at.folder, true); folder !== undefined; folder = this.nextFolder(folder, false)) {
       if (folder !== at.folder) { at.folder = folder; at.after = ''; }
+      const whole = at.after === '';
       const items = this.transcripts(folder).filter(path => path > at.after);
       const marks = this.db.getMany<FileMark>('files', items);
       for (const path of items) {
@@ -3314,6 +3532,7 @@ export default class Recall extends Connector {
         }
         at.after = path;
       }
+      if (this.harness === 'hermes' && whole) this.markHermes(folder);
     }
     if (at.full) this.markGone();
     if (at.full || at.changed) {
@@ -3331,16 +3550,19 @@ export default class Recall extends Connector {
    * Whether a transcript needs reading. A file smaller than recall read last, or unchanged since it stopped matching, is left
    * as it is. A large one that is still growing waits, because reading it again costs a minute of CPU each time.
    */
-  private due(path: string, mark: FileMark | undefined, stat: { size: number; modified: string }): boolean {
+  private due(path: string, mark: FileMark | undefined, stat: Stat): boolean {
     if (!mark) return true;
-    if (mark.size === stat.size && mark.modified === stat.modified && mark.read === READ_FORM) return false;
+    if (mark.size === stat.size && mark.modified === stat.modified && mark.seen === stat.seen && mark.read === READ_FORM) return false;
     // A file that holds no session, such as a pi file of another project or one whose header recall could not read, is read again whenever it changes.
     if (!mark.transcript) return true;
     if (mark.held === `${stat.size}/${stat.modified}`) return false;
-    if (stat.size < mark.size) { this.hold(path, mark, stat, `the transcript shrank from ${mark.size} to ${stat.size} bytes`); return false; }
+    // Hermes rewrites its rows, so a session there may shrink. readInto finds out whether a message it kept has gone.
+    if (stat.size < mark.size && this.harness !== 'hermes') { this.hold(path, mark, stat, `the transcript shrank from ${mark.size} to ${stat.size} bytes`); return false; }
     if (mark.read !== READ_FORM || stat.size <= this.largeBytes() || !mark.at) return true;
     const now = ms(this.clock.now());
-    return now - ms(mark.at) >= LARGE_READ_MS || now - ms(stat.modified) >= LARGE_QUIET_MS;
+    if (now - ms(mark.at) >= LARGE_READ_MS || now - ms(stat.modified) >= LARGE_QUIET_MS) return true;
+    this.postponed = true;
+    return false;
   }
 
   /** Marks a transcript that no longer matches what recall holds, and keeps every row. Status names it until the file matches again. */
@@ -3578,10 +3800,207 @@ export default class Recall extends Connector {
     return false;
   }
 
+  // ---- Hermes Agent's databases -----------------------------------------------------------------------------------
+
+  /** The state.db of the default agent and of each named one, which the reader treats as folders of sessions. */
+  private hermesDatabases(): string[] {
+    const found = this.source.exists('state.db') ? ['state.db'] : [];
+    if (this.source.exists('profiles'))
+      for (const entry of this.entries('profiles') ?? []) if (entry.directory && this.source.exists(`profiles/${entry.name}/state.db`)) found.push(`profiles/${entry.name}/state.db`);
+    return found.sort();
+  }
+
+  /** What tells a database that nothing has written to from one that has. Reading it copies it whole, so an unchanged one is not opened. */
+  private hermesStamp(database: string): string {
+    return [database, `${database}-wal`].map(path => {
+      if (!this.source.exists(path)) return '-';
+      const stat = this.source.stat(path);
+      return `${stat.size}/${stat.modified}`;
+    }).join(' ');
+  }
+
+  /** Marks a database read to its end by one call, so nothing opens it again until Hermes writes to it. */
+  private markHermes(database: string): void {
+    const seen = this.stamps.get(database);
+    if (!seen || this.postponed) return;
+    const index = this.hermesIndex(database);
+    if (typeof index === 'string') console.warn(`${database} is not read: ${index}.`);
+    this.put<FileMark>('files', database, { size: 0, modified: '', transcript: '', read: READ_FORM, seen, ...(typeof index === 'string' ? { skipped: index } : {}) });
+  }
+
+  private readonly hermesIndexes = new Map<string, HermesIndex | string>();
+  /** A database's sessions, and what the ones this import reads look like now; or why recall cannot read it. */
+  private hermesIndex(database: string): HermesIndex | string {
+    const known = this.hermesIndexes.get(database);
+    if (known) return known;
+    const columns = new Set(this.source.query(database, "SELECT name FROM pragma_table_info('messages')").map(row => String(row.name)));
+    let index: HermesIndex | string;
+    if (!columns.has('message_uid') || !columns.has('_compressed_summary')) index = 'an older Hermes Agent wrote it. Update Hermes and open this agent once, then refresh the import';
+    else index = this.listHermes(database);
+    this.hermesIndexes.set(database, index);
+    return index;
+  }
+
+  private listHermes(database: string): HermesIndex {
+    const sessions = new Map<string, HermesSession>();
+    const marker = (name: string) => `json_extract(CASE WHEN json_valid(s.model_config) THEN s.model_config ELSE '{}' END, '$.${name}')`;
+    for (let after = ''; ;) {
+      // A child inherits its parent's markers, so one that names another session says nothing about this one.
+      const rows = this.source.query(database,
+        `SELECT s.id, s.source, s.cwd, s.git_branch, s.title, s.parent_session_id AS parent, s.started_at, s.input_tokens, s.output_tokens, s.cache_read_tokens, s.cache_write_tokens,
+           CASE WHEN s.parent_session_id IS NULL THEN CASE WHEN ${marker('_delegate_from')} IS NOT NULL AND ${marker('_reset_from')} IS NULL THEN 'delegate' END
+             WHEN ${marker('_reset_from')} = s.parent_session_id THEN 'reset'
+             WHEN ${marker('_delegate_from')} = s.parent_session_id THEN 'delegate'
+             WHEN ${marker('_branched_from')} = s.parent_session_id OR p.end_reason = 'branched' THEN 'branch'
+             WHEN p.end_reason = 'compression' THEN 'compression'
+             WHEN s.source = 'subagent' THEN 'delegate' ELSE 'reset' END AS link
+         FROM sessions s LEFT JOIN sessions p ON p.id = s.parent_session_id WHERE s.id > ? ORDER BY s.id LIMIT 5000`, [after]);
+      const text = (value: unknown): string | null => typeof value === 'string' && value ? value : null;
+      for (const row of rows) sessions.set(String(row.id), {
+        id: String(row.id), source: String(row.source), cwd: text(row.cwd) && recallPath(String(row.cwd)), branch: text(row.git_branch), title: text(row.title),
+        parent: text(row.parent), link: text(row.link) as HermesLink | null, started: Number(row.started_at),
+        usage: { input: Number(row.input_tokens) || 0, output: Number(row.output_tokens) || 0, cacheRead: Number(row.cache_read_tokens) || 0, cacheWrite: Number(row.cache_write_tokens) || 0 },
+      });
+      if (rows.length < 5000) break;
+      after = String(rows[rows.length - 1].id);
+    }
+    const index: HermesIndex = { sessions, stats: new Map() };
+    // Hermes keeps only a session's current folder. One recall already holds is read on wherever the person moved it.
+    const held = new Set(this.keysBetween('files', `${database}/`, `${database}0`));
+    const { project } = this.target;
+    const wanted = [...sessions.values()].filter(session => {
+      const owner = this.hermesOwner(index, session);
+      return session.cwd !== null && within(session.cwd, project) || owner?.cwd && within(owner.cwd, project) || held.has(this.hermesPath(database, session.id));
+    });
+    for (let from = 0; from < wanted.length; from += 500) {
+      const some = wanted.slice(from, from + 500);
+      for (const row of this.source.query(database,
+        `SELECT session_id, count(*) AS messages, max(id) AS last_id, sum(active) AS active, sum(message_uid IS NULL) AS unnamed, max(timestamp) AS latest, sum(${HERMES_BYTES}) AS bytes
+         FROM messages WHERE session_id IN (SELECT value FROM json_each(?)) GROUP BY session_id`, [JSON.stringify(some.map(session => session.id))])) {
+        const session = sessions.get(String(row.session_id))!;
+        // Hermes names the messages of an older store a few at a time after an update. Until it is done a copy cannot be told from its original.
+        if (Number(row.unnamed)) { console.warn(`${session.id} waits for Hermes to finish updating its messages.`); this.postponed = true; continue; }
+        index.stats.set(session.id, {
+          size: Number(row.bytes), modified: hermesTime(Number(row.latest)),
+          seen: hash(JSON.stringify([row.messages, row.last_id, row.active, row.bytes, session])),
+        });
+      }
+    }
+    return index;
+  }
+
+  private hermesPath(database: string, id: string): string { return `${database}/${encodeURIComponent(id)}`; }
+  private hermesAt(path: string): { database: string; id: string } {
+    const cut = path.lastIndexOf('/');
+    return { database: path.slice(0, cut), id: decodeURIComponent(path.slice(cut + 1)) };
+  }
+
+  /** The session whose agent delegated this one, however many agents or compactions lie between; null for a session of its own. */
+  private hermesOwner(index: HermesIndex, session: HermesSession): HermesSession | null {
+    let owner: HermesSession | null = null;
+    const seen = new Set<string>();
+    for (let at: HermesSession | undefined = session; at?.parent && !seen.has(at.id);) {
+      seen.add(at.id);
+      if (at.link !== 'delegate' && at.link !== 'compression') break;
+      const parent = index.sessions.get(at.parent);
+      if (parent && at.link === 'delegate') owner = parent;
+      at = parent;
+    }
+    return owner;
+  }
+
+  /** The key of a session, given to it now when recall has not read it yet, so a link never depends on which session is read first. */
+  private keyHermes(database: string, id: string): string {
+    const path = this.hermesPath(database, id), mark = this.db.get<FileMark>('files', path);
+    if (mark?.transcript) return mark.transcript;
+    const key = this.fileKey(hermesKey(id));
+    this.put<FileMark>('files', path, { size: 0, modified: '', transcript: key });
+    return key;
+  }
+
+  private readHermesSession(path: string, folder: string, size: number, modified: string, held?: FileMark): number | null {
+    const { database, id } = this.hermesAt(path);
+    const index = this.hermesIndex(database);
+    if (typeof index === 'string') return null;
+    const session = index.sessions.get(id)!, stat = index.stats.get(id)!;
+    // A child read earlier in this call may have given this session its key since the marks were read.
+    const mark = held?.transcript ? held : this.db.get<FileMark>('files', path) ?? held;
+    const owner = this.hermesOwner(index, session);
+    const above = owner && index.stats.has(owner.id) ? this.keyHermes(database, owner.id) : null;
+    // A key given once holds, though Hermes deletes the session above this one.
+    const transcript = mark?.transcript || (above ? `${above}/agent-${hermesKey(id)}` : this.keyHermes(database, id));
+    const parent = transcript.includes('/agent-') ? transcript.slice(0, transcript.indexOf('/agent-')) : null;
+    const source = (session.link === 'branch' || session.link === 'compression') && session.parent && index.stats.has(session.parent) ? session.parent : null;
+    const forkedFrom = source ? this.db.get<FileMark>('files', this.hermesPath(database, source))?.transcript || (this.hermesOwner(index, index.sessions.get(source)!) ? null : this.keyHermes(database, source)) : null;
+    // Whether the copies a branch opened with are left out is decided once, so every later read numbers the same messages.
+    const copies = mark?.copies ?? source !== null;
+    if (mark?.copies === undefined) this.put<FileMark>('files', path, { ...(mark ?? { size: 0, modified: '' }), transcript, copies });
+    const models = this.source.query(database, "SELECT model FROM session_model_usage WHERE session_id = ? AND task = '' GROUP BY model ORDER BY min(first_seen), model", [id]).map(row => String(row.model));
+    const facts: SessionFacts = { id: parent && owner ? owner.id : parent ?? id, transcript, parent, folder, project: this.target.project,
+      worktree: session.cwd && within(session.cwd, this.target.project) ? /^\/\.worktrees\/([^/]+)/.exec(session.cwd.slice(this.target.project.length))?.[1] ?? null : null };
+    const done: FileMark = { size, modified, transcript, read: READ_FORM, at: this.clock.now(), seen: stat.seen, copies };
+    return this.readInto(path, transcript, size, modified, mark && { ...mark, copies }, done,
+      (keep, stop) => readHermes(this.hermesRows(database, id), { session, models, forkedFrom, copies }, facts, keep, stop));
+  }
+
+  /** A session's messages in the order they were first written, each once, a bounded batch at a time. */
+  private *hermesRows(database: string, id: string): Generator<HermesRow> {
+    const columns = `id, coalesce(message_uid, id) AS uid, role, tool_call_id, tool_name, timestamp, display_kind, display_metadata, coalesce(observed, 0) AS observed, _compressed_summary AS summary`;
+    const long = { content: 'content', calls: 'tool_calls', reasoning: "coalesce(nullif(reasoning, ''), reasoning_content)", reply: "CASE WHEN coalesce(content, '') = '' THEN codex_message_items END", sent: "CASE WHEN display_kind = 'steer' THEN api_content END" };
+    for (let after = 0; ;) {
+      const page = this.source.query(database,
+        `SELECT id, first, live, bytes FROM (
+           SELECT id, bytes, min(id) OVER (PARTITION BY message_uid, summary) AS first, max(active = 1 OR compacted = 1) OVER (PARTITION BY message_uid, summary) AS live,
+             row_number() OVER (PARTITION BY message_uid, summary ORDER BY merged, bytes DESC, id) AS best
+           FROM (SELECT id, message_uid, active, compacted, _compressed_summary AS summary, absorbed_message_uids IS NOT NULL AS merged, ${HERMES_BYTES} AS bytes FROM messages WHERE session_id = ?))
+         WHERE best = 1 AND first > ? ORDER BY first LIMIT 5000`, [id, after]);
+      for (let from = 0; from < page.length;) {
+        let to = from, bytes = 0;
+        do bytes += Number(page[to++].bytes); while (to < page.length && to - from < 500 && bytes + Number(page[to].bytes) <= HERMES_BATCH_BYTES);
+        const batch = page.slice(from, to);
+        const whole = bytes <= HERMES_BATCH_BYTES;
+        const bodies = new Map(this.source.query(database,
+          `SELECT ${columns}${whole ? Object.entries(long).map(([name, sql]) => `, ${sql} AS ${name}`).join('') : ''} FROM messages WHERE id IN (SELECT value FROM json_each(?))`,
+          [JSON.stringify(batch.map(row => row.id))]).map(row => [row.id, row]));
+        for (const { id: rowId, live } of batch) {
+          const row = bodies.get(rowId)!;
+          const text = (value: unknown): string | null => typeof value === 'string' ? value : null;
+          const body = (name: keyof typeof long): string | null => whole ? text(row[name]) : this.hermesLongText(database, Number(rowId), long[name]);
+          yield {
+            uid: String(row.uid), role: String(row.role), content: body('content'), callId: text(row.tool_call_id), calls: body('calls'), tool: text(row.tool_name), timestamp: Number(row.timestamp),
+            reasoning: body('reasoning'), reply: body('reply'), sent: body('sent'), kind: text(row.display_kind), metadata: text(row.display_metadata),
+            observed: Number(row.observed) === 1, summary: Number(row.summary) === 1, live: Number(live) === 1,
+          };
+        }
+        from = to;
+      }
+      if (page.length < 5000) return;
+      after = Number(page[page.length - 1].first);
+    }
+  }
+
+  /** A text too long for one reply, read as bytes, because SQLite's text functions stop at the NUL that opens a list of parts. */
+  private hermesLongText(database: string, id: number, column: string): string | null {
+    const slices: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const slice = this.source.query(database, `SELECT substr(CAST(${column} AS BLOB), ?, ?) AS slice FROM messages WHERE id = ?`, [size + 1, HERMES_SLICE_BYTES, id])[0]?.slice;
+      if (!(slice instanceof Uint8Array)) return null;
+      slices.push(slice);
+      size += slice.length;
+      if (slice.length < HERMES_SLICE_BYTES) break;
+    }
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const slice of slices) { bytes.set(slice, at); at += slice.length; }
+    return codexText(bytes, 0, size);
+  }
+
   /** The import's folders under the source root: the project's own, then each of its worktrees', in name order. */
   private folders(): string[] {
     if (this.harness === 'codex') return this.codexDays();
     if (this.harness === 'antigravity') return this.source.exists('brain') ? ['brain'] : [];
+    if (this.harness === 'hermes') return this.hermesDatabases();
     const slug = this.folderFold(this.target.slug);
     // pi names a project's folder `--<slug>--`, and a folder under it starts `--<slug>-`. A sibling such as acme-api-v2 starts
     // the same way, so each file's header decides whether it is the project's.
@@ -3611,9 +4030,15 @@ export default class Recall extends Connector {
   }
 
   /** A transcript's size and modified time, or null when it was deleted after its folder was listed. */
-  private statOf(path: string): { size: number; modified: string } | null {
+  private statOf(path: string): Stat | null {
+    if (this.harness === 'hermes') {
+      const { database, id } = this.hermesAt(path), index = this.hermesIndex(database);
+      return typeof index === 'string' ? null : index.stats.get(id) ?? null;
+    }
     try {
-      return this.source.stat(path);
+      // The host's record refuses a member it does not have, and only a Hermes one has `seen`.
+      const { size, modified } = this.source.stat(path);
+      return { size, modified };
     } catch (error) {
       if (this.source.exists(path)) throw error;
       console.warn(`${path} was deleted while recall read its folder, so it is skipped.`);
@@ -3653,6 +4078,13 @@ export default class Recall extends Connector {
       }
       return paths.sort();
     }
+    if (this.harness === 'hermes') {
+      const stamp = this.hermesStamp(folder), mark = this.db.get<FileMark>('files', folder);
+      if (!this.pass?.full && mark?.seen === stamp && mark.read === READ_FORM) return [];
+      this.stamps.set(folder, stamp);
+      const index = this.hermesIndex(folder);
+      return typeof index === 'string' ? [] : [...index.stats.keys()].map(id => this.hermesPath(folder, id)).sort();
+    }
     const paths: string[] = [];
     const walk = (at: string) => {
       for (const entry of this.entries(at) ?? []) {
@@ -3678,6 +4110,7 @@ export default class Recall extends Connector {
     if (this.harness === 'codex') return this.readCodexFile(path, folder, size, modified, mark);
     if (this.harness === 'pi') return this.readPiFile(path, folder, size, modified, mark);
     if (this.harness === 'antigravity') return this.readAntigravityFile(path, folder, size, modified, mark);
+    if (this.harness === 'hermes') return this.readHermesSession(path, folder, size, modified, mark);
     // <folder>/<session>.jsonl, or <folder>/<session>/subagents/[workflows/<workflow>/]agent-<id>.jsonl
     const steps = path.split('/');
     const sessionId = steps[1].replace(/\.jsonl$/, '');
@@ -4118,11 +4551,20 @@ export default class Recall extends Connector {
    * On a full pass, marks each session whose transcript its harness deleted. Its rows stay, and so does its file's mark, which
    * keeps its key from being given to another file. The mark of a deleted file that held no session is removed.
    */
+  /** Whether the harness still holds a transcript. A Hermes session is rows, so its database says. */
+  private present(path: string): boolean {
+    if (this.harness !== 'hermes' || path.endsWith('state.db')) return this.source.exists(path);
+    const { database, id } = this.hermesAt(path);
+    if (!this.source.exists(database)) return false;
+    const index = this.hermesIndex(database);
+    return typeof index === 'string' || index.sessions.has(id);
+  }
+
   private markGone(): void {
     let after = '';
     for (;;) {
       const page = this.db.list<FileMark>('files', { after, limit: 1000 });
-      const missing = page.rows.filter(row => !this.source.exists(row.key));
+      const missing = page.rows.filter(row => !this.present(row.key));
       for (const row of missing) {
         if (!row.value.transcript) this.db.remove('files', row.key);
         // A file that is gone no longer disagrees with anything.
@@ -4720,6 +5162,8 @@ export default class Recall extends Connector {
     // A pi id may be chosen, and a UUID pi makes starts with the time, so a pi session's file holds its whole key. A `.` in it is
     // written `~`, so that only recall's own endings start with one.
     if (this.harness === 'pi') return `sessions/${day.slice(0, 7)}/${day}-${session.transcript.replace(/\./g, '~')}.rqlobject`;
+    // A Hermes key may hold a `.`, as a pi one may.
+    if (this.harness === 'hermes') return `sessions/${day.slice(0, 7)}/${day}-${session.transcript.split('/agent-').at(-1)!.replace(/\./g, '~')}.rqlobject`;
     // Codex and Antigravity sessions use their full UUIDs in file names.
     if (this.harness === 'codex' || this.harness === 'antigravity') return `sessions/${day.slice(0, 7)}/${day}-${session.transcript.split('/agent-').at(-1)}.rqlobject`;
     const sid8 = session.id.slice(0, 8);
@@ -5206,7 +5650,7 @@ export default class Recall extends Connector {
     const summarized = count("SELECT count(*) AS n FROM kv WHERE collection = 'summaries' AND key NOT LIKE '%/agent-%'");
     const range = this.db.query("SELECT min(value->>'started') AS first, max(value->>'ended') AS last FROM kv WHERE collection = 'sessions'")[0] ?? {};
     const project = this.target.project;
-    const harness = this.harness === 'codex' ? 'Codex' : this.harness === 'pi' ? 'pi' : this.harness === 'antigravity' ? 'Antigravity' : 'Claude Code';
+    const harness = HARNESS_NAMES[this.harness];
     const skipped = count("SELECT count(*) AS n FROM kv WHERE collection = 'files' AND (value->>'skipped') IS NOT NULL");
     const description = `What recall of ${project} holds: ${sessions} sessions and ${subagents} subagent transcripts.`;
     const root = this.import!.root;
@@ -5214,7 +5658,7 @@ export default class Recall extends Connector {
       `Sessions: ${sessions}. Subagent transcripts: ${subagents}. Turns: ${turns}. Tool calls: ${calls}. ` +
       `Sessions summarized: ${summarized}. The person's decisions: ${decisions}. Pull requests shown landed or closed: ${landed}. Sessions whose transcript ${harness} has deleted: ${gone}. Transcript lines recall could not read: ${unread}.\n\n` +
       `Transcripts that no longer match what recall holds, which it keeps as they were and reads no further: ${count("SELECT count(*) AS n FROM kv WHERE collection = 'files' AND (value->>'held') IS NOT NULL")}.\n\n` +
-      (skipped ? (this.harness === 'codex' ? `Codex rollouts with an unreadable header or frame: ${skipped}.\n\n` : `Session files recall skipped because it could not read their header: ${skipped}.\n\n`) : '') +
+      (skipped ? (this.harness === 'codex' ? `Codex rollouts with an unreadable header or frame: ${skipped}.\n\n` : this.harness === 'hermes' ? `Hermes databases an older Hermes wrote, which recall cannot read until Hermes is updated and opens them: ${skipped}.\n\n` : `Session files recall skipped because it could not read their header: ${skipped}.\n\n`) : '') +
       `Lookups published: ${sealed}. Transcripts with content still pending: ${pending}. Transcripts whose content has expired: ${expired}. Sessions and subagents with no content ever kept: ${sessions + subagents - held}.\n\n` +
       `The first session began ${String(range.first ?? '').slice(0, 10) || '(none yet)'}, and the last line was written ${String(range.last ?? '').slice(0, 16).replace('T', ' ') || '(none yet)'}.\n\n` +
       '## What recall keeps\n\n' +
@@ -5222,6 +5666,8 @@ export default class Recall extends Connector {
         ? 'Recall keeps raw Codex messages and tool results for 90 days. An assignment to a child thread is a brief. Approval reviews, repeated UI events, setup instructions and encrypted model state are omitted. Use the full thread URI because UUID prefixes can be shared. '
         : this.harness === 'antigravity'
           ? 'Recall keeps raw Antigravity messages, thinking text, tool inputs, tool results, checkpoints and media references for 90 days. A parent assignment to a subagent is a brief. System hooks and non-user notifications are omitted from person turns. '
+        : this.harness === 'hermes'
+          ? 'Recall keeps raw Hermes messages, readable reasoning, tool inputs, tool results and compaction summaries for 90 days. Exchanges the person undid stay. A delegated, scheduled or webhook prompt is a brief. Notices Hermes writes in the person\'s place are attachments. '
           : 'Recall keeps the raw transcript for 90 days. ' +
             'That is every message, thinking text, tool input, tool output, attachment and image, in order. Only API request lines, thinking signatures and exact repeats of a state line are left out. ') +
       'Full content is in Parquet files under `lookups/`, and each row of the session, turn and call views says in `content` whether its content is `published`, `pending`, `expired` or `gone`. ' +

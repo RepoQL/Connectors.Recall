@@ -4,7 +4,7 @@ package:
   authors: RepoQL
 scheme: recall
 title: Coding agent session history
-summary: Keeps both sides of one project's Claude Code, Codex, pi or Antigravity conversations, with bounded unredacted turns, reply passages and file mentions retained long term. Raw tool detail expires after 90 days. Import each harness separately.
+summary: Keeps both sides of one project's Claude Code, Codex, pi, Antigravity or Hermes Agent conversations, with bounded unredacted turns, reply passages and file mentions retained long term. Raw tool detail expires after 90 days. Import each harness separately.
 calls: [parse, fetch, analyze, render]
 recordsVersion: 1
 # Rows are bounded independently of transcript size. See VALUE_BYTES in connector.ts.
@@ -45,6 +45,11 @@ source:
       default: "~/.gemini/antigravity"
       title: Antigravity conversations
       note: Reads conversation summaries, titles and transcripts under brain/ for the project an import names and its subagents, read-only. Nothing is written to the folder.
+      optional: true
+    hermes:
+      default: "~/.hermes"
+      title: Hermes Agent home
+      note: Opens only state.db and each profiles/<name>/state.db, read-only, for sessions whose folder is in the project an import names, and for their subagents. The folder also holds Hermes' credentials, which recall never opens. Nothing is written to the folder.
       optional: true
 # Labels typed messages and summarizes quiet main sessions from selected exchanges, report excerpts and observed outcomes.
 inference: true
