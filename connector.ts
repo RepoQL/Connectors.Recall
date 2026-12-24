@@ -3427,6 +3427,8 @@ const HERMES_BYTES = "coalesce(octet_length(content), octet_length(codex_message
 // A reply holds 16 MiB of JSON, in which one byte of text can take six, and three bytes of a blob take four.
 const HERMES_BATCH_BYTES = 2_000_000;
 const HERMES_SLICE_BYTES = 8_000_000;
+// How long ago a database was last written before its size and time are trusted to show the next write.
+const HERMES_SETTLED_MS = 5000;
 /** What an import reads: its project, the project's folder name in the harness's root, and the harness. An import an earlier version parsed has no harness, and is Claude Code's. */
 interface Target { project: string; slug: string; harness?: Harness }
 interface Position {
@@ -3470,7 +3472,7 @@ export default class Recall extends Connector {
   // The bytes of transcripts this call has started on, which is what the sandbox can count of the time it has spent.
   private readSoFar = 0;
   // Each Hermes database this call listed, as it stood before it was read, and whether anything in one was left for a later pass.
-  private readonly stamps = new Map<string, string>();
+  private readonly stamps = new Map<string, { seen: string; settled: boolean }>();
   private postponed = false;
   // Whether this call sealed a part, which owes its bodies their files.
   private partSealed = false;
@@ -3811,21 +3813,25 @@ export default class Recall extends Connector {
   }
 
   /** What tells a database that nothing has written to from one that has. Reading it copies it whole, so an unchanged one is not opened. */
-  private hermesStamp(database: string): string {
-    return [database, `${database}-wal`].map(path => {
+  private hermesStamp(database: string): { seen: string; settled: boolean } {
+    let settled = true;
+    const seen = [database, `${database}-wal`].map(path => {
       if (!this.source.exists(path)) return '-';
       const stat = this.source.stat(path);
+      // A write in the same instant as this look, or one at a file's old size, leaves the stamp as it was.
+      if (ms(this.clock.now()) - ms(stat.modified) < HERMES_SETTLED_MS) settled = false;
       return `${stat.size}/${stat.modified}`;
     }).join(' ');
+    return { seen, settled };
   }
 
   /** Marks a database read to its end by one call, so nothing opens it again until Hermes writes to it. */
   private markHermes(database: string): void {
-    const seen = this.stamps.get(database);
-    if (!seen || this.postponed) return;
+    const stamp = this.stamps.get(database);
+    if (!stamp || this.postponed) return;
     const index = this.hermesIndex(database);
     if (typeof index === 'string') console.warn(`${database} is not read: ${index}.`);
-    this.put<FileMark>('files', database, { size: 0, modified: '', transcript: '', read: READ_FORM, seen, ...(typeof index === 'string' ? { skipped: index } : {}) });
+    this.put<FileMark>('files', database, { size: 0, modified: '', transcript: '', read: READ_FORM, ...(stamp.settled ? { seen: stamp.seen } : {}), ...(typeof index === 'string' ? { skipped: index } : {}) });
   }
 
   private readonly hermesIndexes = new Map<string, HermesIndex | string>();
@@ -4080,7 +4086,7 @@ export default class Recall extends Connector {
     }
     if (this.harness === 'hermes') {
       const stamp = this.hermesStamp(folder), mark = this.db.get<FileMark>('files', folder);
-      if (!this.pass?.full && mark?.seen === stamp && mark.read === READ_FORM) return [];
+      if (!this.pass?.full && mark?.seen === stamp.seen && mark.read === READ_FORM) return [];
       this.stamps.set(folder, stamp);
       const index = this.hermesIndex(folder);
       return typeof index === 'string' ? [] : [...index.stats.keys()].map(id => this.hermesPath(folder, id)).sort();

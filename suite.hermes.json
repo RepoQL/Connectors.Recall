@@ -198,7 +198,7 @@
       }
     },
     {
-      "name": "An untouched database is not opened again",
+      "name": "An untouched database changes nothing",
       "clock": "2026-11-05T14:05:00Z",
       "pass": "incremental",
       "expect": {
