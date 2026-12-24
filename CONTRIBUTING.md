@@ -30,7 +30,7 @@ The fast checks run Node tests, check links, regenerate fixtures in a temporary 
 | --- | --- |
 | Who said what, or which paths a call names | `node --test tests/example.test.mjs` |
 | Picking evidence, pairing replies or joining sessions | `node --test tests/summary.test.mjs` |
-| Claude Code, Codex, pi or Antigravity imports | `rql connector test connector.ts --fixtures suite.json`, `suite.codex.json`, `suite.pi.json` or `suite.antigravity.json` |
+| Claude Code, Codex, pi, Antigravity or Hermes imports | `rql connector test connector.ts --fixtures suite.json`, `suite.codex.json`, `suite.pi.json`, `suite.antigravity.json` or `suite.hermes.json` |
 | Parser options and shell quoting | `node tests/paths-oracle.mjs` and `node tests/shell-oracle.mjs` |
 
 Use synthetic transcripts only. Never attach your session folder, a real lookup, a token or a customer's data to a pull request or issue. To change a generated case, edit `fixtures.gen.mjs` and run `node fixtures.gen.mjs`. The Codex, report and ruling directories are hand-written.
