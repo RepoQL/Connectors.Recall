@@ -47,7 +47,7 @@ node scripts/package.ts
 
 ## How the feed works
 
-[GitHub Releases](https://github.com/RepoQL/Connectors.Recall/releases) holds the packages. GitHub Pages serves a NuGet v3 index and flat container. Every pull request rebuilds that feed in a disposable directory. A merge to main, a successful release or a manual workflow run on main also deploys it. The final check downloads the index, version list and each package without credentials and checks the bytes against the releases.
+[GitHub Releases](https://github.com/RepoQL/Connectors.Recall/releases) holds the packages. GitHub Pages serves a NuGet v3 index and flat container. Every pull request rebuilds that feed in a disposable directory. A merge to main checks it the same way. Only a workflow run started on main by a release, or by hand, deploys it. The final check downloads the index, version list and each package without credentials and checks the bytes against the releases.
 
 The first preview predates release attestations. Its SHA-256 is pinned in [feed.ts](scripts/feed.ts). Later releases must be immutable and have a GitHub attestation from this repository's tag workflow. A deleted or modified original preview stops publication. To check a later download locally, run `gh attestation verify <package.nupkg> --repo RepoQL/Connectors.Recall`.
 
@@ -64,4 +64,4 @@ An install without `--version` picks the highest stable version. If every versio
 1. Change the package version in [manifest.yaml](manifest.yaml). Keep the grants, retention policy and [startup guidance](help/recall.concept.md) in sync. Forks need their own package ID, immutable releases and GitHub Pages configured for Actions.
 2. Wait for the source, package and feed checks to pass on main. A skipped package job means that the release is blocked.
 3. Push an annotated `v<version>` tag on that commit. The [workflow](.github/workflows/verify.yml) checks that the tag and package agree, verifies main ancestry, attests the tested package and publishes those bytes. A hyphenated version becomes a prerelease.
-4. Wait for **Verify anonymous download**. If deployment failed after publication, run the workflow manually on main to rebuild the feed from the existing releases. Never replace a published version.
+4. The tag's run then starts a second run on main, which deploys the feed. Wait for **Verify anonymous download** in that run. If it failed or never started, run the workflow manually on main to rebuild the feed from the existing releases. Never replace a published version.
