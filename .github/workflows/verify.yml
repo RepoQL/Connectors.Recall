@@ -124,18 +124,32 @@ jobs:
         uses: actions/upload-pages-artifact@v5.0.0
         # A fresh fork has no releases to publish.
         if: >-
-          github.event_name != 'pull_request' &&
-          (github.ref == 'refs/heads/main' || github.ref_type == 'tag') &&
+          github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
           hashFiles('dist/feed/index.json') != ''
         with:
           path: dist/feed
+
+  # Pages reports success for a tag's deployment but can keep serving the previous site, as it did for Recall
+  # 1.0.0 and 1.1.0 (actions/deploy-pages#383). So a release starts this workflow on main, which deploys.
+  start:
+    name: Start feed deployment
+    needs: feed
+    if: ${{ !cancelled() && needs.feed.result == 'success' && github.ref_type == 'tag' }}
+    permissions:
+      actions: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: gh workflow run verify.yml --repo "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   deploy:
     name: Deploy Pages
     needs: feed
     if: >-
       !cancelled() && needs.feed.result == 'success' && needs.feed.outputs.uploaded == 'success' &&
-      github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     permissions:
       pages: write
       id-token: write
