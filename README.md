@@ -65,7 +65,7 @@ rql import "recall://antigravity$PWD"
 rql import "recall://hermes$PWD"
 ```
 
-On Windows use the absolute path with forward slashes, for example `rql import recall://codex/C:/src/shop`. Codex selects threads by their **starting directory**. A worktree outside the project needs a separate import. See [how each harness is scoped](help/reference.md#what-it-reads).
+On Windows use the absolute path with forward slashes, for example `rql import recall://codex/C:/src/shop`. Write a space in the path as `%20`. Codex selects threads by their **starting directory**. A worktree outside the project needs a separate import. See [how each harness is scoped](help/reference.md#what-it-reads).
 
 ## Find your first exchange
 
