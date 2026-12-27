@@ -12,6 +12,7 @@ A folder full of JSON lines tells you little about who actually said something. 
 | Which record is the message? | Codex can emit the same message as a response item and a UI event. | `readCodex` |
 | Who asked for the work? | A Claude Code subagent can begin with a brief composed by another agent. | `readClaudeCode`, `briefsOf` |
 | Which reply did the person answer? | A pi file can contain several branches. The preceding line may be on a sibling branch. | `readPi`, `Recorder.finish` |
+| Can a stored message change? | Hermes shortens a tool result in place, then stores rows it kept a second time. Reading rows by ID gives duplicates and loses the original. | `readHermes`, `hermesRows` |
 | Has this exchange been seen before? | A compressed rollout can reopen in plain text. A different file can carry the same ID. | `readCodexFile`, `fileKey`, `readInto` |
 
 ## Make one small change at a time

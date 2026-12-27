@@ -1,11 +1,11 @@
 ---
-description: How to ask a recall import of Claude Code, Codex, pi or Antigravity sessions what is unfinished, what landed, how a decision changed, what an earlier session really ran and printed, what resolved a failure and whether a test run passed, with the file to read or the view to query for each, and what recall keeps and for how long.
-tags: [recall, judgement, experience, recall_experience, situations, explain, passages, recall_turns, claude code, codex, pi, antigravity, harness, family, models, session_key, root, session, history, in flight, unfinished, landed, pull request, piece of work, recall_work, recall_landed, recall_in_flight, recall_missteps, resolved_by, next_try, fix, printed, signature, recall_timeline, recall_tool_health, decisions, recall_decisions, lookups, recall_content, recall_attachment, recall_all_content, recall_seen, recall_concept_hints, recall_concept_origin, tool output, full content, expired, pending]
+description: How to ask a recall import of Claude Code, Codex, pi, Antigravity or Hermes Agent sessions what is unfinished, what landed, how a decision changed, what an earlier session really ran and printed, what resolved a failure and whether a test run passed, with the file to read or the view to query for each, and what recall keeps and for how long.
+tags: [recall, judgement, experience, recall_experience, situations, explain, passages, recall_turns, claude code, codex, pi, antigravity, hermes, harness, family, models, session_key, root, session, history, in flight, unfinished, landed, pull request, piece of work, recall_work, recall_landed, recall_in_flight, recall_missteps, resolved_by, next_try, fix, printed, signature, recall_timeline, recall_tool_health, decisions, recall_decisions, lookups, recall_content, recall_attachment, recall_all_content, recall_seen, recall_concept_hints, recall_concept_origin, tool output, full content, expired, pending]
 ---
 
 # Asking a recall import
 
-Each import holds one project's sessions from one harness. Choose `recall://claude/<project path>`, `recall://codex/<project path>`, `recall://pi/<project path>` or `recall://antigravity/<project path>`. The views read every import at once, and `harness` and `root` say where each row came from. Everything in it was said or done in a past session. Quote it with its date, and check the code before acting on it.
+Each import holds one project's sessions from one harness. Choose `recall://claude/<project path>`, `recall://codex/<project path>`, `recall://pi/<project path>`, `recall://antigravity/<project path>` or `recall://hermes/<project path>`. The views read every import at once, and `harness` and `root` say where each row came from. Everything in it was said or done in a past session. Quote it with its date, and check the code before acting on it.
 
 | Question | Read | Or query |
 |----------|------|----------|
@@ -27,7 +27,7 @@ Each import holds one project's sessions from one harness. Choose `recall://clau
 | Which concepts reached a session? | `lookups/hints/<month>.csv` | `SELECT * FROM recall_concept_hints` |
 | Where did this concept come from? | | `SELECT * FROM recall_concept_origin('ConceptName')` |
 | Every call's full input and output as a table | | `SELECT * FROM recall_all_content('2026-10')`, or `'*'` for every month, at about 16 seconds for an `ILIKE` |
-| One session | `sessions/<month>/` with the date and the first eight characters for Claude Code, the full UUID for Codex and Antigravity, or the pi key with `.` written as `~` | `recall_sessions`, `recall_turns`, `recall_calls` |
+| One session | `sessions/<month>/` with the date and the first eight characters for Claude Code, the full UUID for Codex and Antigravity, or the pi or Hermes key with `.` written as `~` | `recall_sessions`, `recall_turns`, `recall_calls` |
 | Which models answered? | | The `models` column of `recall_sessions` |
 
 Check the row's `content` column before `recall_content`. It fails when no lookup is published for the address, and `recall_address(address)` shows which lookups an address reaches without reading one.

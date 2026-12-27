@@ -3,9 +3,24 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { root, run } from './tools.ts';
 
 const handwritten = new Set(['codex', 'reports', 'reports-late', 'ruled']);
+
+// SQLite writes its own version into each file, so a database is compared by its schema and rows. Opening a copy leaves no
+// log beside the fixture.
+function rows(file: string) {
+  const work = mkdtempSync(join(tmpdir(), 'recall-db-'));
+  try {
+    copyFileSync(file, join(work, 'state.db'));
+    const db = new DatabaseSync(join(work, 'state.db'));
+    try {
+      const schema = db.prepare("SELECT name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string; sql: string }[];
+      return JSON.stringify(schema.map(({ name, sql }) => [name, sql, sql.startsWith('CREATE TABLE') ? db.prepare(`SELECT * FROM ${name} ORDER BY rowid`).all() : []]));
+    } finally { db.close(); }
+  } finally { rmSync(work, { recursive: true, force: true }); }
+}
 
 export function compareFixtures(expected: string, actual: string) {
   const files = (dir: string) => readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -14,7 +29,8 @@ export function compareFixtures(expected: string, actual: string) {
   const generated = files(expected);
   assert.deepEqual(files(actual), generated, 'Generated fixture list has changed');
   for (const file of generated)
-    assert(readFileSync(join(expected, file)).equals(readFileSync(join(actual, file))), `Regenerate fixtures/${file}`);
+    assert(file.endsWith('.db') ? rows(join(expected, file)) === rows(join(actual, file))
+      : readFileSync(join(expected, file)).equals(readFileSync(join(actual, file))), `Regenerate fixtures/${file}`);
 }
 
 if (import.meta.main) {

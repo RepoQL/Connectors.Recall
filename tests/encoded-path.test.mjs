@@ -7,7 +7,7 @@ const { default: Recall, shellPaths, insideProject } = await loadConnector(fileU
 const parse = (authority, ...path) => Recall.parse({ authority, path, query: [] });
 
 test('every harness reads the folder a percent-encoded URI names, and the root keeps the URI', () => {
-  for (const [harness, slug] of [['claude', '-Users-alex-My-projects-caf-'], ['codex'], ['pi', 'Users-alex-My projects-caf\u00e9'], ['antigravity']]) {
+  for (const [harness, slug] of [['claude', '-Users-alex-My-projects-caf-'], ['codex'], ['pi', 'Users-alex-My projects-caf\u00e9'], ['antigravity'], ['hermes']]) {
     const { root, title, target } = parse(harness, 'Users', 'alex', 'My%20projects', 'caf%C3%A9');
     assert.equal(root, `recall://${harness}/Users/alex/My%20projects/caf%C3%A9/`);
     assert.equal(title, '/Users/alex/My projects/caf\u00e9');
