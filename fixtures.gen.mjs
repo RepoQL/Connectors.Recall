@@ -888,6 +888,23 @@ rmSync(claudeLower, { recursive: true, force: true });
 mkdirSync(join(claudeLower, 'c--src-acme'), { recursive: true });
 writeFileSync(join(claudeLower, 'c--src-acme', `${winId}.jsonl`), `${winLines.map(line => line.replace('"cwd":"C:', '"cwd":"c:')).join('\n')}\n`);
 
+// A project whose path holds a space and an accented letter, which its import's URI percent-encodes. One call names a file by its path
+// from the project, one by its whole path in quotes, and one goes to the tool that takes a path.
+const spacedProject = '/Users/alex/My projects/caf\u00e9', spacedId = 'f2f2f2f2-1111-4222-8333-944455556666';
+const spacedUse = (id, name, input) => ({ type: 'assistant', message: { id: `m${id}`, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+const spacedDone = (id) => ({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } });
+const spacedLines = [
+  { type: 'user', message: { role: 'user', content: 'Check the menu.' } },
+  spacedUse('s1', 'Read', { file_path: `${spacedProject}/src/Menu.cs` }), spacedDone('s1'),
+  spacedUse('s2', 'Bash', { command: `cat "${spacedProject}/src/Price.cs"` }), spacedDone('s2'),
+  spacedUse('s3', 'Bash', { command: 'cat src/Order.cs' }), spacedDone('s3'),
+  { type: 'assistant', message: { id: 'm4', role: 'assistant', content: [{ type: 'text', text: 'Checked.' }] } },
+].map((body, i) => JSON.stringify({ uuid: `f2f2f2f2-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, sessionId: spacedId, timestamp: `2026-11-05T08:0${i}:00.000Z`, cwd: spacedProject, gitBranch: 'feat/menu', ...body }));
+const claudeSpaced = join(here, 'fixtures/claude-spaced');
+rmSync(claudeSpaced, { recursive: true, force: true });
+mkdirSync(join(claudeSpaced, spacedProject.replace(/[^A-Za-z0-9]/g, '-')), { recursive: true });
+writeFileSync(join(claudeSpaced, spacedProject.replace(/[^A-Za-z0-9]/g, '-'), `${spacedId}.jsonl`), `${spacedLines.join('\n')}\n`);
+
 // A Claude Code fork whose subagent recall reads before the parent's subagent of the same name, and which grows a pass later.
 // The fork's id sorts first, so its subagent is read, and kept, before recall holds the parent's.
 const forkParent = 'b0f0b0f0-1111-4222-8333-944455556666', forkChild = 'a0f0a0f0-1111-4222-8333-944455556666';

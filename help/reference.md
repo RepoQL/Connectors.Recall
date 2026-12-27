@@ -5,7 +5,7 @@ description: What Recall reads on each platform, how to interpret results, and h
 
 ## What it reads
 
-An import reads one harness, named by its URI: `recall://claude/<path>`, `recall://codex/<path>`, `recall://pi/<path>` or `recall://antigravity/<path>`. The `recall_` views cover every import.
+An import reads one harness, named by its URI: `recall://claude/<path>`, `recall://codex/<path>`, `recall://pi/<path>` or `recall://antigravity/<path>`. The `recall_` views cover every import. The path is part of a URI, so a space is written `%20`, as in `recall://claude/C:/My%20projects/shop`. An import that finds no session says in `overview.md` which folder it looked for.
 
 - **Claude Code.** The transcripts it writes under its projects folder, `~/.claude/projects` by default: the folder of the project an import names, and the folder of each of that project's worktrees under `.claude/worktrees/`. Each session's transcript and each subagent's transcript is read. A Windows project is named from its drive, so `recall://claude/C:/src/acme` reads the folder Claude Code names `C--src-acme`.
 - **Codex.** Grant the sessions directory, normally `~/.codex/sessions`. Recall checks the opening `session_meta.cwd` of each `YYYY/MM/DD/rollout-*.jsonl` or `.jsonl.zst` file. It keeps threads opened in the project or its subdirectories. Set the root to the sessions directory under your own Codex home if it differs. A worktree outside the project needs its own import. The separate archive directory and cloud-only chats are outside this source.

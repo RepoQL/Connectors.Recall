@@ -446,7 +446,11 @@ function shellKind(command: string): { kind: 'search' | 'read' | 'history'; targ
 
 /** Whether every absolute path a command names lies inside the project or one of its worktrees. */
 function insideProject(command: string, project: string): boolean {
-  for (const match of withoutHeredocs(command).matchAll(/(?:^|[\s'"=])(\/[^\s'";|&)]+)/g)) {
+  // A path ends at a space, so a project whose own path holds one is first written without it, quoted or escaped.
+  const plain = project.replace(/\s/g, '_');
+  let text = withoutHeredocs(command);
+  if (plain !== project) { text = text.replaceAll(project.replace(/\s/g, '\\$&'), plain).replaceAll(project, plain); project = plain; }
+  for (const match of text.matchAll(/(?:^|[\s'"=])(\/[^\s'";|&)]+)/g)) {
     const path = match[1];
     if (path === '/dev/null') continue;
     if (path !== project && !path.startsWith(`${project}/`)) return false;
@@ -542,7 +546,9 @@ function shellPaths(command: string, cwd: string | null): string[] {
       if (git) word = word.replace(/^[^:\s]+:(?=.)/, '');
       word = word.replace(/:\d+(?::\d+)?$/, '');
       // Two dots that climb no folder join the ends of a revision range.
-      if (!word || word === '/dev/null' || /[*?[\]{}$`<>|"'\s,=@~^]|\.\.(?!\/)/.test(word.replace(/^~\//, ''))) return;
+      // The session's own folder is a real path whatever it holds, so only what follows it is judged.
+      const judged = cwd && word.startsWith(`${cwd}/`) ? word.slice(cwd.length + 1) : word.replace(/^~\//, '');
+      if (!word || word === '/dev/null' || /[*?[\]{}$`<>|"'\s,=@~^]|\.\.(?!\/)/.test(judged)) return;
       if (!/^(?:\/|\.\.?\/|~\/)./.test(word) && !/(?:^|\/)[^/]*\.[A-Za-z][A-Za-z0-9]{0,9}$/.test(word)) return;
       add(word.startsWith('~') ? word : resolved(dir, word) ?? word);
     };
@@ -854,6 +860,11 @@ function gitStep(step: Step): GitStep | null {
     else if (!word.startsWith('-')) return { verb: word, args: step.words.slice(i + 1), dir, moved, named };
   }
   return null;
+}
+
+/** One part of an import URI's path as the folder is named on disk. A part that is no valid encoding is left as it was given. */
+function uriPart(part: string): string {
+  try { return decodeURIComponent(part); } catch { return part; }
 }
 
 const slugOf = (project: string): string => project.replace(/[^A-Za-z0-9]/g, '-');
@@ -3225,13 +3236,16 @@ interface AnalyzePosition { phase: 'acts' | 'summaries' | 'pieces'; after?: stri
 
 export default class Recall extends Connector {
   static parse(uri: ImportUri): ImportTarget {
-    if ((uri.authority !== 'claude' && uri.authority !== 'codex' && uri.authority !== 'pi' && uri.authority !== 'antigravity') || uri.path.length === 0 || uri.query.length > 0 || uri.path.some(part => !part || part === '.' || part === '..'))
+    // The host hands each part as the URI writes it, so a space is %20 and an accented letter is its UTF-8 bytes. A harness
+    // writes the folder itself. The root keeps the URI's own form, which is the import's address.
+    const path = uri.path.map(uriPart);
+    if ((uri.authority !== 'claude' && uri.authority !== 'codex' && uri.authority !== 'pi' && uri.authority !== 'antigravity') || uri.path.length === 0 || uri.query.length > 0 || path.some(part => !part || part === '.' || part === '..' || /[/\0]/.test(part)))
       throw new InvalidImport('A recall import names the source root claude, codex, pi or antigravity and a project\'s absolute path without its leading slash, ' +
         'such as recall://codex/Users/alex/src/acme-api for the project at /Users/alex/src/acme-api.');
     const harness: Harness = uri.authority;
     // A Windows project, such as recall://pi/C:/src/acme for C:\src\acme, is kept as /C:/src/acme, the form each reader puts a
     // session's folder in before it is compared.
-    const given = `/${uri.path.join('/')}`, project = recallPath(given);
+    const given = `/${path.join('/')}`, project = recallPath(given);
     // Each harness names a project's folder by its path as the system writes it, which on Windows starts at the drive letter.
     // Claude Code writes every character other than a letter or a digit as `-`. pi drops the leading separator and writes each
     // `/`, `\` and `:` as `-`.
@@ -5215,6 +5229,7 @@ export default class Recall extends Connector {
       `Sessions summarized: ${summarized}. The person's decisions: ${decisions}. Pull requests shown landed or closed: ${landed}. Sessions whose transcript ${harness} has deleted: ${gone}. Transcript lines recall could not read: ${unread}.\n\n` +
       `Transcripts that no longer match what recall holds, which it keeps as they were and reads no further: ${count("SELECT count(*) AS n FROM kv WHERE collection = 'files' AND (value->>'held') IS NOT NULL")}.\n\n` +
       (skipped ? (this.harness === 'codex' ? `Codex rollouts with an unreadable header or frame: ${skipped}.\n\n` : `Session files recall skipped because it could not read their header: ${skipped}.\n\n`) : '') +
+      (sessions + subagents ? '' : `No session of this project was found. Recall looked for ${this.harness === 'claude' ? `the folder \`${this.target.slug}\`` : this.harness === 'pi' ? `the folder \`--${this.target.slug}--\`` : `sessions whose folder is \`${project}\` or lies under it`} in the ${harness} folder it was granted. If that is not the project's path, import it again with the path ${harness} was started in.\n\n`) +
       `Lookups published: ${sealed}. Transcripts with content still pending: ${pending}. Transcripts whose content has expired: ${expired}. Sessions and subagents with no content ever kept: ${sessions + subagents - held}.\n\n` +
       `The first session began ${String(range.first ?? '').slice(0, 10) || '(none yet)'}, and the last line was written ${String(range.last ?? '').slice(0, 16).replace('T', ' ') || '(none yet)'}.\n\n` +
       '## What recall keeps\n\n' +

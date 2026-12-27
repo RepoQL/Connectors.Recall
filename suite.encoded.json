@@ -1,0 +1,113 @@
+{
+  "import": "recall://claude/Users/alex/My%20projects/caf%C3%A9",
+  "generations": [
+    {
+      "name": "An import that finds no session says which folder it looked for",
+      "clock": "2026-11-05T09:00:00Z",
+      "source": {
+        "claude": "fixtures/claude-windows"
+      },
+      "pass": "full",
+      "expect": {
+        "collections": {
+          "sessions": 0
+        },
+        "paths": {
+          "overview.md": {
+            "contains": [
+              "# What recall of /Users/alex/My projects/café holds",
+              "No session of this project was found. Recall looked for the folder `-Users-alex-My-projects-caf-`"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "A project whose path holds a space and an accented letter is found, with the files its calls name",
+      "clock": "2026-11-06T10:00:00Z",
+      "source": {
+        "claude": "fixtures/claude-spaced"
+      },
+      "pass": "full",
+      "expect": {
+        "paths": {
+          "overview.md": {
+            "contains": [
+              "Sessions: 1."
+            ]
+          }
+        },
+        "views": {
+          "recall_sessions": {
+            "rows": 1,
+            "contains": [
+              {
+                "session_id": "f2f2f2f2-1111-4222-8333-944455556666",
+                "root": "recall://claude/Users/alex/My projects/café/",
+                "turns": 2,
+                "calls": 3
+              }
+            ]
+          },
+          "recall_turns": {
+            "rows": 2,
+            "contains": [
+              {
+                "turn": "t0001",
+                "paths": [
+                  "src/Menu.cs",
+                  "src/Price.cs",
+                  "src/Order.cs"
+                ]
+              }
+            ]
+          },
+          "recall_experience('', '[src/Price.cs]')": {
+            "contains": [
+              {
+                "text": "Check the menu.",
+                "shared_paths": [
+                  "src/Price.cs"
+                ]
+              }
+            ]
+          },
+          "recall_address('recall://claude/Users/alex/My%20projects/caf%C3%A9/sessions/2026-11/2026-11-05-f2f2f2f2.rqlobject#symbol=t0001')": {
+            "rows": 1
+          },
+          "recall_address('recall://claude/Users/alex/My projects/café/sessions/2026-11/2026-11-05-f2f2f2f2.rqlobject#symbol=t0001')": {
+            "rows": 1
+          },
+          "recall_address('f2f2f2f2')": {
+            "rows": 1
+          }
+        }
+      }
+    }
+  ],
+  "answers": [
+    {
+      "decide": {
+        "state": {
+          "message": "Check the menu."
+        },
+        "questions": {
+          "act": {
+            "type": "choice",
+            "instructions": "A person typed this message to an AI coding agent working in their repository. What is the message for?",
+            "criteria": {
+              "ruling": "A decision about how something must be built, named, scoped or done.",
+              "correction": "Something the agent believed or did wrong, with what is true instead.",
+              "preference": "How the person likes work done or reported.",
+              "instruction": "A task or a step to take, with no decision about how things must be.",
+              "question": "A question for the agent.",
+              "change_report": "News of something that changed outside the conversation.",
+              "other": "None of these, such as thanks or a greeting."
+            }
+          }
+        }
+      },
+      "answer": null
+    }
+  ]
+}
