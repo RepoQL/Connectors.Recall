@@ -121,7 +121,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - id: upload
-        uses: actions/upload-pages-artifact@v5.0.0
+        uses: actions/upload-pages-artifact@v5.0.1
         # A fresh fork has no releases to publish.
         if: >-
           github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
